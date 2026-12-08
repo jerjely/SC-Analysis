@@ -240,7 +240,7 @@ def _size(size_deg):
     try:
         return float(size_deg)
     except (TypeError, ValueError):
-        raise ValueError('No grating sizes found - run pipeline step "0C Parse PsychoPy" and check the '
+        raise ValueError('No grating sizes found - run pipeline step "0C Parse stimuli" and check the '
                          'G1/G2 PsychoPy folders contain the grating CSV (see the Log).')
 
 
@@ -280,8 +280,7 @@ def grating_unit(fig, sess, unit=None, size_deg=5.0, direction='pos'):
     axes = fig.subplots(2, len(gsegs), squeeze=False, sharex=True, gridspec_kw={'height_ratios': [2, 1]})
     cols = ['steelblue', 'darkorange']
     for k, seg in enumerate(gsegs):
-        df = stimuli.load_grating_final(sess.cfg.seg_psychopy_folder(seg), size_deg, direction)
-        on = stimuli.align_grating_onsets(sess.cfg, df, seg, sess.seg_onsets, sess.boundaries, log=lambda *a: None)
+        on = stimuli.grating_trial_onsets(sess, seg, size_deg, direction)
         ar, ap = axes[0, k], axes[1, k]
         draw_raster(ar, raster(st, on, pre, post), alpha=0.8)
         for t in te:

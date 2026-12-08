@@ -15,6 +15,8 @@ from .tabs import (OverviewTab, RFTab, UnitTab, PopulationTab, ClusteringTab, Sw
                    PupilTab)
 from .trace_view import RecordingTab
 from .pool_tab import PooledTab
+from .battery_tab import BatteryTab
+from .anticipation_tab import AnticipationTab
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -47,13 +49,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.loom_tab = LoomTab(sg)
         self.ccf_tab = CCFTab(sg, self.runner)
         self.pupil_tab = PupilTab(sg, self.runner)
+        self.battery_tab = BatteryTab(sg, self.runner)
+        self.antic_tab = AnticipationTab(sg, self.runner)
         self.pool_tab = PooledTab(self.runner, self.settings)
         self.pool_tab.open_session.connect(self.open_session)
         for w, name in [(self.rec_tab, 'Recording'), (self.overview, 'Overview'), (self.rf_tab, 'RF maps'),
                         (self.unit_tab, 'Single unit'), (self.pop_tab, 'Population'),
                         (self.clu_tab, 'Baden clustering'), (self.pick_tabs, 'Pickers'), (self.sweep_tab, 'Sweep'),
                         (self.loom_tab, 'Loom'), (self.ccf_tab, 'CCF'), (self.pupil_tab, 'Pupil'),
-                        (self.pool_tab, 'Recordings (pooled)')]:
+                        (self.battery_tab, 'Battery'),
+                        (self.antic_tab, 'Anticipation'), (self.pool_tab, 'Recordings (pooled)')]:
             self.tabs.addTab(w, name)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.setCentralWidget(self.tabs)
@@ -212,7 +217,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def refresh_all(self):
         self.pipe.refresh()
         for t in (self.overview, self.rf_tab, self.unit_tab, self.pop_tab, self.clu_tab, self.sweep_tab, self.loom_tab,
-                  self.ccf_tab, self.pupil_tab):
+                  self.ccf_tab, self.pupil_tab, self.battery_tab, self.antic_tab):
             try:
                 t.refresh()
             except Exception as e:

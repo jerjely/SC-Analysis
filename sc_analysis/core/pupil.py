@@ -151,6 +151,8 @@ def _camera_offset(cfg, folder, slope, intercept, fps_p, fps_s, log):
 
 def align_grating_segment(sess, seg, force=False, log=print, progress=None, cancel=None):
     """Cell 152 align_pupil_segment."""
+    if _is_visrig(sess):
+        return visrig_pupil(sess, seg, log)
     cfg = sess.cfg
     folder, pupil_avi, screen_avi, h5 = seg_files(cfg, seg)
     log('\n{}\nPupil alignment - {} ({})'.format('=' * 50, seg, folder))
@@ -213,6 +215,8 @@ def match_events(screen_t, ttl_times, max_diff_s=5.0):
 def align_p1_segment(sess, seg='P1', force=False, white_thresh=128.0, blink_max=0.6, loom_min=1.0,
                      log=print, progress=None, cancel=None):
     """Cells 155-158: white blink + white loom luminance events matched to TTLs."""
+    if _is_visrig(sess):
+        return visrig_pupil(sess, seg, log)
     cfg = sess.cfg
     folder, pupil_avi, screen_avi, h5 = seg_files(cfg, seg)
     log('\n{}\nPupil alignment - {} (blink/loom matching)'.format('=' * 50, seg))
@@ -285,6 +289,8 @@ def finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, lo
 
 def load_pupil(sess, seg):
     """Re-create pupil data from saved frame times + DLC (no video reading)."""
+    if _is_visrig(sess):
+        return visrig_pupil(sess, seg, lambda *a: None)
     cfg = sess.cfg
     p = os.path.join(cfg.save_dir, 'pupil_frame_times_imec_{}.npy'.format(seg))
     if not os.path.exists(p):
@@ -461,3 +467,53 @@ def gaze_corrections(pd_, onsets, speed_dps, cam_deg_per_px, seg_window=None):
         sd = (x[i] - med) * cam_deg_per_px
         corr.append(sd / speed_dps); gaze.append(sd)
     return np.array(corr), np.array(gaze)
+
+
+# ---------------------------------------------------------------------------
+# VisRig: live pupil tracking (<run>_pupil.csv) on the stimulus PC clock
+# ---------------------------------------------------------------------------
+def _is_visrig(sess):
+    from . import visrig
+    return visrig.is_visrig(sess.cfg)
+
+
+def _fill(a):
+    a = np.asarray(a, float).copy()
+    nm = ~np.isfinite(a)
+    if nm.any() and (~nm).any():
+        idx = np.arange(len(a))
+        a[nm] = np.interp(idx[nm], idx[~nm], a[~nm])
+    return a
+
+
+def visrig_pupil(sess, seg, log=print):
+    """Pupil centre / diameter from VisRig's per-frame CSV, put on recording time with the run's
+    TTL clock fit (t_exposure when the camera delay was measured, else the PC arrival time)."""
+    from . import visrig
+    r = visrig.load_sync(sess).get(seg)
+    if r is None:
+        raise ValueError('No VisRig run for segment {}'.format(seg))
+    path = r['base'] + '_pupil.csv'
+    if not os.path.exists(path):
+        raise ValueError('No pupil file {} (pupil tracking was off for this run?)'.format(os.path.basename(path)))
+    df = pd.read_csv(path)
+    tcol = 't_exposure' if 't_exposure' in df and df['t_exposure'].notna().any() else 't'
+    t = visrig.to_rec(r, pd.to_numeric(df[tcol], errors='coerce').values)
+    ok = np.isfinite(t)
+    df, t = df[ok], t[ok]
+    valid = df['valid'].astype(bool).values if 'valid' in df else np.ones(len(df), bool)
+    get = lambda c: np.where(valid, pd.to_numeric(df[c], errors='coerce').values, np.nan)  # noqa: E731
+    px, py, diam = get('cx'), get('cy'), get('diameter')
+    fps = 1.0 / np.median(np.diff(t)) if len(t) > 1 else 30.0
+    nan_frac = float(np.mean(~np.isfinite(px))) if len(px) else 0.0
+    px, py, diam = _fill(px), _fill(py), _fill(diam)
+    d = {'pupil_x': px, 'pupil_y': py, 'pupil_x_sm': gaussian_filter1d(px, sigma=fps * 0.1),
+         'pupil_y_sm': gaussian_filter1d(py, sigma=fps * 0.1), 'diam': diam,
+         'diam_sm': gaussian_filter1d(diam, sigma=fps * 0.05), 'nan_frac': nan_frac,
+         'seg': seg, 'pupil_imec_t': t, 'pupil_fps': fps, 'slope': None, 'intercept': None,
+         'cam_offset_s': None, 'lum': None, 'fps_screen': None, 'source': 'VisRig ' + tcol}
+    np.save(os.path.join(sess.cfg.save_dir, 'pupil_frame_times_imec_{}.npy'.format(seg)), t)
+    log('  {}: VisRig pupil {} frames at {:.1f} fps ({}), lost {:.1f}%'.format(
+        seg, len(t), fps, tcol, nan_frac * 100))
+    sess.results.setdefault('pupil', {})[seg] = d
+    return d

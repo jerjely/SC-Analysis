@@ -21,7 +21,7 @@ STEPS = [
     ('boundaries', '0A  Segment boundaries', ['segment_boundaries.json']),
     ('ttl', '0B  TTL / photodiode edges', ['stim_onsets_concat_s.npy']),
     ('b1', 'B1  Label Baden events', ['B1_photodiode_events_labeled.csv']),
-    ('stimuli', '0C  Parse PsychoPy', ['all_condition_onsets.npy', 'rfm_data.npy']),
+    ('stimuli', '0C  Parse stimuli (PsychoPy / VisRig)', ['all_condition_onsets.npy', 'rfm_data.npy']),
     ('pd', 'PD  Photodiode-correct P1', ['{pd}_pd_corrected_onsets_s.npy']),
     ('sta', '7   STAs', ['all_sta_hires_{rfm0}.npy']),
     ('rffit', '8   RF fits', ['rf_results_hires_{rfm0}.npy']),

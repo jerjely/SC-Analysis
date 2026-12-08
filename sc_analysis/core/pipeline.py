@@ -3,7 +3,7 @@ import os
 
 import numpy as np
 
-from . import npx_io, sync, stimuli, rf
+from . import npx_io, sync, stimuli, rf, visrig
 
 
 def run_step(sess, key, overwrite=False, log=print, progress=None, cancel=None):
@@ -11,6 +11,8 @@ def run_step(sess, key, overwrite=False, log=print, progress=None, cancel=None):
     if not cfg.save_dir:
         raise ValueError('Set the analysis folder (SAVE_DIR) in Session settings first')
     os.makedirs(cfg.save_dir, exist_ok=True)
+    if key in ('boundaries', 'ttl', 'b1', 'stimuli', 'pd') and visrig.is_visrig(cfg):
+        return _run_visrig(sess, key, log)
     if key == 'boundaries':
         order = list(cfg.recording_order) or npx_io.discover_recording_order(cfg, log)
         if not order:
@@ -50,5 +52,26 @@ def run_step(sess, key, overwrite=False, log=print, progress=None, cancel=None):
         sess.invalidate('rf')
     else:
         raise ValueError(key)
+    sess.cache = {}
+    return key
+
+
+def _run_visrig(sess, key, log):
+    """The same steps for VisRig / Open Ephys recordings (Neuropixels Viewer prepared folder)."""
+    if key == 'boundaries':
+        visrig.compute_boundaries(sess, log)
+        sess.invalidate('bound', 'seg_onsets', 'spikes')
+    elif key == 'ttl':
+        visrig.sync_all(sess, log)
+        sess.invalidate('seg_onsets', 'obx_files')
+    elif key == 'b1':
+        visrig.b1_events(sess, log)
+        sess.invalidate('df_b1')
+    elif key == 'stimuli':
+        visrig.parse_all(sess, log)
+        sess.invalidate('cond')
+    elif key == 'pd':
+        visrig.run_pd_correction(sess, log)
+        sess.invalidate('pd')
     sess.cache = {}
     return key

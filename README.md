@@ -7,15 +7,16 @@ Desktop app for analysing Neuropixels recordings from the mouse superior collicu
 for the concatenated, Kilosort-sorted recording, plus every analysis from the notebook
 (stimulus sync, receptive-field mapping, Baden-style functional clustering, peak pickers,
 sweep / loom / CCF / pupil analyses) and classification pooled across many recordings,
-run from buttons instead of cells.
+run from buttons instead of cells. It reads both the older SpikeGLX + PsychoPy recordings and
+the new VisRig + Open Ephys recordings (including LiveRF's recorded battery).
 
 ## Screenshots
 
 ![The read-only trace viewer: the concatenated recording coloured by shank, sorted units on their best channels and stimulus onsets.](docs/screenshots/01-recording-viewer.jpg)
 ![Receptive fields mapped from sparse noise, plotted against recording depth with example single-unit STAs.](docs/screenshots/02-rf-maps.jpg)
 ![The Baden browser shows one unit's chirp, step, RF-aligned moving bar and colour responses.](docs/screenshots/03-baden-browser.jpg)
-![Z-scored population responses to a moving sweep, sorted by depth.](docs/screenshots/04-population-heatmaps.jpg)
-![The sweep peak picker: mark the response onset at each speed, then accept and move to the next cell.](docs/screenshots/05-sweep-picker.jpg)
+![The LiveRF battery: one unit's rasters and PSTHs for its target's preferred and opposite stimuli.](docs/screenshots/04-liverf-battery.jpg)
+![Anticipation: spikes aligned to the moment the moving bar reaches the RF edge; this unit responds before the bar arrives.](docs/screenshots/05-anticipation.jpg)
 ![Functional clusters from SparsePCA + GMM, pooled across several recordings.](docs/screenshots/06-pooled-classification.jpg)
 
 *Screenshots use the synthetic demo recordings built into the app's self-test.*
@@ -48,10 +49,96 @@ The app reads the *output* of these tools. Install them separately where you nee
 |---|---|
 | Kilosort4 (+ Phy for curation) | spike sorting; the app reads `sorter_output/` |
 | SpikeGLX / Open Ephys, CatGT | recording and concatenation; the app reads the `.meta`/OneBox files and the concatenated binary |
-| PsychoPy | stimulus presentation; the app reads the CSV logs |
+| PsychoPy (older recordings) | stimulus presentation; the app reads the CSV logs |
+| VisRig + LiveRF | stimulus presentation from now on; the app reads their run logs and battery files |
+| Neuropixels Viewer | joins the Open Ephys runs and prepares them for Kilosort (the "prepared folder") |
 | DeepLabCut | pupil tracking; the app reads the `…DLC.h5` files |
 
-## Quick start
+## Two kinds of recordings
+
+The app picks the reader per session; nothing needs switching.
+
+| | Older recordings | VisRig recordings (from now on) |
+|---|---|---|
+| Acquisition | SpikeGLX, `D:\NPX\<prefix>_<SEG>_g0` | Open Ephys, one recording per VisRig run |
+| Joined for sorting by | CatGT | Neuropixels Viewer *Prepare for sorting* (`recording.json`, `continuous.bin`, `aux.bin`) |
+| Stimulus logs | PsychoPy CSVs | VisRig `<run>_run.json`, `_events.csv`, `_ttl.csv`, `_pupil.csv` |
+| Timing | OneBox TTL + photodiode (OBX) | each run's VisRig TTL edges matched to the Open Ephys TTL edges (clock fit), photodiode from `aux.bin` |
+| Pupil | DeepLabCut `.h5` + screen video | VisRig live pupil tracking (`_pupil.csv`) |
+
+### VisRig recordings
+
+1. In Neuropixels Viewer, join the animal's Open Ephys runs (*Prepare for sorting*), sort on Colab and
+   curate. Run names follow VisRig's convention, e.g. `2026_12_07_Thy1GCaMP3_WT_SC_C_B1`; the last part
+   (`B1`, `G1`, `RFM1`, `P1`, `S1`, `PREF1`) becomes the segment name.
+2. **File > New session from Kilosort folder…** and pick the prepared folder (or its `kilosort4`
+   folder). The analysis folder becomes `<prepared folder>/analysis`.
+3. The VisRig logs are found next to the prepared folder, in a `VisRig/` folder or one animal folder
+   below these, or in **Session settings > VisRig / Open Ephys > VisRig data folder**.
+4. **Run all missing**. Step 0B reports for every run which TTL line was matched, the clock drift and
+   the residual (normally well under 1 ms). Screen geometry, RFM frame count, the frames file and the
+   Baden protocol are taken from the VisRig runs (logged when they change a setting).
+
+If one sorting holds runs of two treatments (`C_B1`, `PTX_B1`), the segments keep the treatment in
+their name; set the B1 / PD segment names in Session settings accordingly.
+
+## LiveRF recorded battery (Battery tab)
+
+LiveRF's recorded battery (run code `PREF<n>`) plays each target's preferred stimuli and their
+opposites at every target at once. Next to the recording, LiveRF saves
+`<run name>_LiveRF_battery.json`, which describes every trial. **Battery > Align battery**:
+
+* finds the battery file by run name (or **Choose file…**; when several match you choose one);
+* puts every trial on the recording clock: from VisRig's own log of the run when present (exact,
+  and a stopped battery is unambiguous), else from the TTL edges (trial *i* = edge *i*, rising and
+  falling both count, n + n % 2 edges) with a warning when the count does not match; onsets are
+  photodiode-corrected where the patch step is found;
+* assigns every unit to a target: the target whose circle (diam/2) contains the unit's RF centre
+  (RFM of the same sorting), else the target whose listed channels are next to the unit's peak
+  channel; others are "no target" but still listed.
+
+Views: **Alignment** (trials per target, photodiode delay, spacing check), **Targets and units**,
+**Unit** (rasters + PSTHs per label, preferred / opposite pairs together), **Pairs** (preferred vs
+opposite per unit, index histograms) and **Population table** (sortable, save as CSV; double-click a
+unit to open it). Response = rate from the latency (30 ms) to `dur_s` minus the 0.5 s grey before
+onset, mean ± SEM over repeats, paired test against baseline. Pair index =
+(pref − opp) / (|pref| + |opp|) with a paired test across repeats for `pref_step`/`opp_step`,
+`pref_move`/`null_move`, `pref_blobs`/`other_blobs` and `blue_step`/`green_step` (plus a Friedman
+test over blue / green / pref). Labels LiveRF adds later get the same per-label analysis automatically.
+
+**Export columns for clustering** (also done by *Export for pooling*) writes
+`clustering_export/battery_units.csv` (`pref_target`, `<label>_resp/_sem/_p/_n`,
+`pref_<pair>_index/_p`, …); the pooled table joins these columns by unit.
+
+## Anticipation (Anticipation tab)
+
+Does a unit respond before a moving stimulus reaches its receptive field? Analysed for the Baden
+moving bars (4 directions), the P1 sweeps (every speed and the large sweep) and the LiveRF battery's
+`pref_move` / `null_move`, in old and VisRig recordings alike, for every unit with a fitted RF
+(battery: else the LiveRF target circle).
+
+* **RF entry** per trial: when the stimulus edge first touches the RF edge. The RF edge is the 2σ
+  contour of the Gaussian RF fit (setting *RF edge*; the RF maps' diameter is 2σ, i.e. a 1σ radius,
+  and a stimulus inside the RF's tail already drives the cell, so 1σ would report false
+  anticipation). Bars: position along the motion axis (bar half-width added); discs: the 2-D
+  contact of the disc with the RF circle. The centre crossing is shown too.
+* **Exact timing**: onsets are photodiode-corrected (P1 after step PD; Baden and the battery
+  always), plus the screen scan-out between the photodiode patch row (−42°) and the RF row
+  (top-to-bottom, at the screen refresh rate).
+* **Eye movements**: each trial's RF is shifted by the eye position at that moment relative to the
+  eye position during RF mapping (VisRig pupil tracking in every run; older recordings: DeepLabCut
+  where available, else the segment's median). Pupil px × *Eye camera deg/px*, signs in settings.
+* **Onset**: spikes aligned to RF entry, each trial masked before its own stimulus onset; onset =
+  first time the smoothed rate stays above the grey pre-stimulus baseline + 3 SD for 30 ms.
+* **Anticipatory** = onset before entry (+ an optional latency allowance) and the rate in the 200 ms
+  before entry significantly above baseline (paired across trials).
+
+Views: **Unit** (entry-aligned rasters and PSTHs per direction / speed), **Population** (onset
+relative to entry per unit and condition) and **Table** (sortable, CSV, *Export for clustering* →
+`clustering_export/anticipation_units.csv`, also written by *Export for pooling* and joined into the
+pooled table). All thresholds are in **Session settings > Anticipation**.
+
+## Quick start (older SpikeGLX recordings)
 
 1. **File > New session from Kilosort folder…** and pick the `sorter_output` folder.
    For the usual layout (`…\<date>_<line>_<region>_concat\ks4_output_concat\sorter_output`)
@@ -102,11 +189,14 @@ The app reads the *output* of these tools. Install them separately where you nee
   with optional hulls / RF-size bars (L3, L4, R1), bar plots (L5), response classes.
 * **CCF** – compute spontaneous-segment CCFs (C1), pairs on RF maps (C2/C3), examples (C4),
   z vs distance (C5), far pairs, and any pair you choose.
-* **Pupil** – align a segment's eye video to imec time (grating segments: drift-onset grid;
+* **Pupil** – VisRig recordings: the live pupil tracking of each run on the recording clock. Older
+  recordings: align a segment's eye video to imec time (grating segments: drift-onset grid;
   P1: white blink + loom matching), per-size mean position, trial browser, raster + pupil,
   neural and OKN oscillation frequency vs grating, reset rate, slow-phase velocity / gain,
   gaze-corrected sweep PSTHs, loom pupil responses.
 
+* **Battery** – the LiveRF recorded battery (see above).
+* **Anticipation** – responses before a moving stimulus reaches the RF (see below).
 * **Recordings (pooled)** – the list of completed recordings and the classification across
   them (see below).
 
@@ -163,10 +253,13 @@ python -m sc_analysis --selftest report.txt          # from source
 SC-Analysis --selftest report.txt                     # a built app
 ```
 
-It writes two small synthetic recordings to a temporary folder, runs the whole pipeline,
+It writes two small synthetic recordings to a temporary folder (one SpikeGLX + PsychoPy, one
+VisRig + Open Ephys, both with a LiveRF battery and some anticipating units), runs the whole
+pipeline on each,
 opens the main window off-screen, draws every analysis panel, drives both pickers, loads
-the trace viewer and runs the pooled classification. Exit code 0 means everything worked
-(takes about 2–3 minutes). Add `--keep DIR` to keep the demo recordings, e.g. to try the app
+the trace viewer, aligns the battery, runs the anticipation analysis and the pooled classification
+across both. Exit code 0
+means everything worked (takes about 4 minutes). Add `--keep DIR` to keep the demo recordings, e.g. to try the app
 without real data.
 
 ### Building the app locally

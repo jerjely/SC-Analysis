@@ -180,6 +180,23 @@ PER_UNIT = ['is_qi_pass', 'qi_values', 'rf_only', 'depths', 'has_bar_trace', 'ha
             'color_opponency', 'color_p', 'color_reliable', 'speed_frac']
 
 
+def _battery_columns(export_dir):
+    """Extra per-unit columns joined by unit: LiveRF battery (battery_units.csv) and
+    anticipation (anticipation_units.csv), when the recording has them."""
+    frames = []
+    for mod in ('battery', 'anticipation'):
+        try:
+            m = __import__('sc_analysis.core.' + mod, fromlist=['read_export'])
+            df = m.read_export(export_dir)
+        except Exception:
+            df = None
+        if df is not None and 'unit' in df:
+            frames.append(df.drop_duplicates('unit').set_index('unit'))
+    if not frames:
+        return None
+    return pd.concat(frames, axis=1).reset_index()
+
+
 def load_pooled(folders, log=print):
     Xs, rows, bars, speeds, metas = [], [], [], [], []
     ref = None
@@ -209,7 +226,12 @@ def load_pooled(folders, log=print):
         for k in PER_UNIT:
             p = os.path.join(ed, k + '.npy')
             d[k] = np.load(p) if os.path.exists(p) else np.full(n, np.nan)
-        rows.append(pd.DataFrame(d))
+        dfr = pd.DataFrame(d)
+        bat = _battery_columns(ed)
+        if bat is not None:       # LiveRF battery columns (pref_* / label names), joined by unit
+            dfr = dfr.merge(bat, on='unit', how='left')
+            log('  {}: + battery / anticipation columns ({})'.format(d['recording'], bat.columns.size - 1))
+        rows.append(dfr)
         Xs.append(X)
         bp = os.path.join(ed, 'bar_dir_common.npy')
         bars.append(np.load(bp) if os.path.exists(bp) else np.full((n, 4, sizes[3]), np.nan))

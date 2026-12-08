@@ -68,7 +68,6 @@ def run(report_path=None, keep=None):
 
 def _run(R, root):
     import platform
-    import numpy as np
     from . import __version__
     R('SC Analysis {} self-test | Python {} | {} {}'.format(__version__, platform.python_version(),
                                                           platform.system(), platform.machine()))
@@ -109,14 +108,17 @@ def _run(R, root):
 
     quiet = lambda *a, **k: None  # noqa: E731
     sessions = []
-    for i, (prefix, seed) in enumerate([('2026.01.01_DEMO_SC', 1), ('2026.01.02_DEMO_SC', 2)]):
+    # recording 1: SpikeGLX + PsychoPy (old layout); recording 2: VisRig + Open Ephys prepared folder.
+    # Both end with a LiveRF recorded battery (PREF1).
+    for i, (prefix, seed, layout) in enumerate([('2026.01.01_DEMO_SC', 1, 'spikeglx'),
+                                                ('2026.01.02_DEMO_SC', 2, 'visrig')]):
         t = time.time()
         vals = make_synthetic(os.path.join(root, 'rec{}'.format(i + 1)), prefix, seed=seed,
-                              n_units=24, n_frames=1000, rec_seconds=12.0, log=quiet)
+                              n_units=24, n_frames=1000, rec_seconds=12.0, battery=True, layout=layout, log=quiet)
         vals.update({'n_permutations': 100})
         cfg = SessionConfig(vals)
         path = cfg.save()
-        R('synthetic recording {} written ({:.1f}s)'.format(prefix, time.time() - t))
+        R('synthetic {} recording {} written ({:.1f}s)'.format(layout, prefix, time.time() - t))
         sess = Session(cfg)
         for key, label, _ in STEPS:
             t = time.time()
@@ -129,7 +131,81 @@ def _run(R, root):
 
     # ---------------------------------------------------------- main window
     from .gui.main_window import MainWindow
-    w = MainWindow(sessions[0])
+    from .core import battery as bat_mod
+    w = None
+    for k, spath in enumerate(sessions):
+        if w is not None:
+            w.close()
+            pump(0.1)
+        w = _check_window(R, MainWindow, spath, ['SpikeGLX/PsychoPy', 'VisRig/Open Ephys'][k], pump, quiet,
+                          baden, ccf, pupil, bat_mod)
+
+
+    # ---------------------------------------------------------- pooled classification
+    try:
+        pt = w.pool_tab
+        lst = os.path.join(root, 'sc_recordings.json')
+        rl = pooling.RecordingList()
+        rl.save(lst)
+        for f in pooling.scan(root):
+            rl.add(f)
+        rl.save()
+        if len(rl.folders()) < 2:
+            R.fail('pooled: scan', 'found {} recordings'.format(len(rl.folders())))
+        _done, failed = pooling.export_missing(rl.folders(), overwrite=True, log=quiet)
+        if failed:
+            R.fail('pooled: export', str(failed))
+        P = pooling.load_pooled(rl.included(), log=quiet)
+        Rp = pooling.run_pooled(P, n_components=6, k_max=8, n_init_bic=2, n_init_final=4, log=quiet)
+        pooling.save_pooled(rl, P, Rp, log=quiet)
+        R('  ok   pooled clustering: {} units from {} recordings'.format(len(P['df']), len(rl.folders())))
+        nb = P['df']['pref_step_resp'].notna().sum() if 'pref_step_resp' in P['df'] else 0
+        if not nb:
+            R.fail('pooled: battery columns missing')
+        else:
+            R('  ok   pooled table has battery columns for {} units'.format(int(nb)))
+        if 'antic_n_anticipatory' not in P['df']:
+            R.fail('pooled: anticipation columns missing')
+        pt.state.rl = pooling.RecordingList(lst)
+        pt._after_list(lst)
+        pt.kmax.setValue(8)
+        w.tabs.setCurrentWidget(pt)
+        pump(0.2)
+        pt.run_pooled()
+        pump(0.3)
+        while w.runner.current is not None:
+            pump(0.2)
+        pump(0.3)
+        for i, p in enumerate(pt.tabs.panels):
+            pt.tabs.setCurrentIndex(i)
+            p.refresh_choices()
+            p.redraw()
+            pump(0.05)
+            txt = p.text.toPlainText()
+            if _bad_text(txt):
+                R.fail('pooled panel ' + p.title, txt[:300].replace('\n', ' | '))
+            else:
+                R('  ok   Pooled       {:28s}'.format(p.title[:28]))
+    except Exception:
+        R.fail('pooled classification', traceback.format_exc())
+
+    if dialogs:
+        R.fail('{} error dialog(s)'.format(len(dialogs)), ' || '.join(dialogs)[:500])
+    w.close()
+    pump(0.1)
+
+
+if __name__ == '__main__':
+    sys.exit(run(sys.argv[1] if len(sys.argv) > 1 else None))
+
+
+def _check_window(R, MainWindow, spath, tag, pump, quiet, baden, ccf, pupil, bat_mod):
+    """Open one session in the main window and exercise every analysis panel, both pickers,
+    the Battery tab and the trace viewer."""
+    import numpy as np
+    R('')
+    R('=== {} session: {}'.format(tag, spath))
+    w = MainWindow(spath)
     w.resize(1500, 950)
     w.show()
     pump(0.5)
@@ -213,52 +289,76 @@ def _run(R, root):
     except Exception:
         R.fail('trace viewer', traceback.format_exc())
 
-    # ---------------------------------------------------------- pooled classification
+    # LiveRF battery tab
     try:
-        pt = w.pool_tab
-        lst = os.path.join(root, 'sc_recordings.json')
-        rl = pooling.RecordingList()
-        rl.save(lst)
-        for f in pooling.scan(root):
-            rl.add(f)
-        rl.save()
-        if len(rl.folders()) < 2:
-            R.fail('pooled: scan', 'found {} recordings'.format(len(rl.folders())))
-        _done, failed = pooling.export_missing(rl.folders(), overwrite=True, log=quiet)
-        if failed:
-            R.fail('pooled: export', str(failed))
-        P = pooling.load_pooled(rl.included(), log=quiet)
-        Rp = pooling.run_pooled(P, n_components=6, k_max=8, n_init_bic=2, n_init_final=4, log=quiet)
-        pooling.save_pooled(rl, P, Rp, log=quiet)
-        R('  ok   pooled clustering: {} units from {} recordings'.format(len(P['df']), len(rl.folders())))
-        pt.state.rl = pooling.RecordingList(lst)
-        pt._after_list(lst)
-        pt.kmax.setValue(8)
-        w.tabs.setCurrentWidget(pt)
+        bt = w.battery_tab
+        w.tabs.setCurrentWidget(bt)
+        bt.refresh()
         pump(0.2)
-        pt.run_pooled()
+        if not bt.seg_box.count():
+            R.fail('battery: no PREF segment found')
+        else:
+            bt.align()
+            pump(0.3)
+            while w.runner.current is not None:
+                pump(0.2)
+            b = bat_mod.load(s, bt.seg())
+            n_t = sum(1 for a in b.assign.values() if a.get('target'))
+            R('  ok   battery aligned: {} trials, {} units with a target, photodiode {}'.format(
+                b.res['n_used'], n_t, b.res.get('pd_channel')))
+            if b.warnings:
+                R.fail('battery warnings', '; '.join(b.warnings))
+            if n_t == 0:
+                R.fail('battery: no unit assigned to a target')
+            for i, pnl in enumerate(bt.tabs.panels):
+                bt.tabs.setCurrentIndex(i)
+                pnl.refresh_choices()
+                pnl.redraw()
+                pump(0.05)
+                txt = pnl.text.toPlainText() if hasattr(pnl.text, 'toPlainText') else pnl.text.text()
+                if _bad_text(txt):
+                    R.fail('battery panel ' + pnl.title, txt[:300].replace('\n', ' | '))
+                else:
+                    R('  ok   Battery      {:28s}'.format(pnl.title[:28]))
+            df = bat_mod.unit_table(s, b)
+            d = df[df['target'] != 'no target']
+            if len(d) and not (d['pref_polarity_index'] > 0).mean() > 0.6:
+                R.fail('battery: polarity index', 'pref_step not above opp_step for most units')
+            bat_mod.export(s, quiet)
+    except Exception:
+        R.fail('battery tab', traceback.format_exc())
+
+    # anticipation (moving bars, sweeps, LiveRF moves)
+    try:
+        at = w.antic_tab
+        w.tabs.setCurrentWidget(at)
+        at.refresh()
+        at.table.compute()
         pump(0.3)
         while w.runner.current is not None:
             pump(0.2)
-        pump(0.3)
-        for i, p in enumerate(pt.tabs.panels):
-            pt.tabs.setCurrentIndex(i)
-            p.refresh_choices()
-            p.redraw()
-            pump(0.05)
-            txt = p.text.toPlainText()
-            if _bad_text(txt):
-                R.fail('pooled panel ' + p.title, txt[:300].replace('\n', ' | '))
-            else:
-                R('  ok   Pooled       {:28s}'.format(p.title[:28]))
+        df = s.cache.get('antic_table')
+        if df is None or df.empty:
+            R.fail('anticipation: empty table')
+        else:
+            R('  ok   anticipation table: {} unit x stimulus rows, {} units anticipatory'.format(
+                len(df), df.loc[df['anticipatory'], 'unit'].nunique()))
+            fams = list(dict.fromkeys(df['family']))
+            for pnl in at.tabs.panels:
+                if pnl is at.table:
+                    continue
+                for fam in fams:
+                    pnl.refresh_choices()
+                    pnl.form.set_value('family', fam)
+                    if pnl is at.unit_panel:       # a unit that has this stimulus family
+                        pnl.form.set_value('unit', int(df.loc[df['family'] == fam, 'unit'].iloc[0]))
+                    pnl.redraw()
+                    pump(0.05)
+                    txt = pnl.text.toPlainText()
+                    if _bad_text(txt):
+                        R.fail('anticipation {} / {}'.format(pnl.title, fam), txt[:300].replace('\n', ' | '))
+                    else:
+                        R('  ok   Anticipation {:12s} {:16s}'.format(pnl.title, fam))
     except Exception:
-        R.fail('pooled classification', traceback.format_exc())
-
-    if dialogs:
-        R.fail('{} error dialog(s)'.format(len(dialogs)), ' || '.join(dialogs)[:500])
-    w.close()
-    pump(0.1)
-
-
-if __name__ == '__main__':
-    sys.exit(run(sys.argv[1] if len(sys.argv) > 1 else None))
+        R.fail('anticipation tab', traceback.format_exc())
+    return w

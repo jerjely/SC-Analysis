@@ -115,6 +115,33 @@ class SettingsDialog(QtWidgets.QDialog):
         self.accept()
 
 
+def _prepared_guess(sd, picked):
+    """Neuropixels Viewer prepared folder (Open Ephys path): recording.json next to kilosort4/."""
+    from ..core import battery
+    for d in (picked, sd, os.path.dirname(sd), os.path.dirname(os.path.dirname(sd))):
+        p = os.path.join(d, 'recording.json')
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p) as f:
+                info = json.load(f)
+        except Exception:
+            continue
+        if battery.PREP_MARK not in info:
+            continue
+        vals = {'sorter_dir': sd, 'prepared_dir': d, 'save_dir': os.path.join(d, 'analysis'),
+                'recording_bin': os.path.join(d, info.get('data_file', 'continuous.bin')),
+                'recording_order': [], 'npx_root': '', 'psychopy_root': ''}
+        labels = [str(x.get('label', '')) for x in info.get('segments', [])]
+        tok = os.path.basename(labels[0].rstrip('/\\')).split('_') if labels else []
+        # date_genotype_area_treatment_stim, e.g. 2026_12_07_Thy1GCaMP3_WT_SC_C_PREF1
+        if len(tok) >= 6 and all(t.isdigit() for t in tok[:3]):
+            vals.update({'recording_date': '.'.join(tok[:3]), 'mouse_line': '_'.join(tok[3:-3]),
+                         'recording_region': tok[-3]})
+        return vals
+    return None
+
+
 def guess_from_sorter(sorter_dir):
     """Infer SAVE_DIR and recording identity from a KS sorter_output folder
     (notebook layout: <SAVE_DIR>/ks4_output_concat/sorter_output)."""
@@ -127,6 +154,9 @@ def guess_from_sorter(sorter_dir):
     elif sd != picked:
         save = picked          # user picked the analysis (…_concat) folder itself
     vals = {'sorter_dir': sd, 'save_dir': save}
+    prep = _prepared_guess(sd, picked)
+    if prep:
+        return prep
     name = os.path.basename(save)
     from ..core.config import split_identity
     m = split_identity(name)

@@ -552,4 +552,15 @@ def run_export(sess, log=print):
         json.dump(meta, f, indent=2)
     log('Exported {} units to {}'.format(len(vu), out))
     log('X_common {} | bar_dir_common {}'.format(Xc.shape, bdc.shape))
+    try:                                   # LiveRF battery columns, if a battery was aligned
+        from . import battery
+        if battery.aligned_segments(sess):
+            battery.export(sess, log)
+    except Exception as e:
+        log('  battery columns not exported: {}'.format(e))
+    try:                                   # anticipation columns (units with an RF)
+        from . import anticipation
+        anticipation.export(sess, log)
+    except Exception as e:
+        log('  anticipation columns not exported: {}'.format(e))
     return out

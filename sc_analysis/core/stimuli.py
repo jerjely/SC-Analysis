@@ -302,3 +302,21 @@ def grating_sizes(cfg, seg):
     if df is None or 'degrees' not in df.columns:
         return []
     return sorted(float(d) for d in df['degrees'].dropna().unique())
+
+
+def grating_trial_onsets(sess, seg, size_deg, direction):
+    """Onsets (recording time) of one grating size and drift direction ('pos' / 'neg').
+    VisRig recordings: from the run's events; PsychoPy: the notebook's CSV + TTL alignment."""
+    from . import visrig
+    if visrig.is_visrig(sess.cfg):
+        r = visrig.load_sync(sess).get(seg)
+        if r is None:
+            raise ValueError('No VisRig grating run for {}'.format(seg))
+        ev = visrig.Run(r['base']).events
+        on, _ = visrig.event_times(r, ev)
+        deg = pd.to_numeric(ev['degrees'], errors='coerce').values
+        sgn = np.sign(pd.to_numeric(ev['direction'], errors='coerce').values)
+        m = np.isclose(deg, float(size_deg)) & (sgn == (1 if direction == 'pos' else -1))
+        return np.sort(on[m])
+    df = load_grating_final(sess.cfg.seg_psychopy_folder(seg), size_deg, direction)
+    return align_grating_onsets(sess.cfg, df, seg, sess.seg_onsets, sess.boundaries, log=lambda *a: None)

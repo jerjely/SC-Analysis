@@ -104,8 +104,7 @@ def grating_heatmap(fig, sess, size_deg=5.0, direction='pos', sigma=3.0):
     cols = ['steelblue', 'darkorange']
     im = None
     for k, seg in enumerate(gsegs):
-        df = stimuli.load_grating_final(sess.cfg.seg_psychopy_folder(seg), size_deg, direction)
-        on = stimuli.align_grating_onsets(sess.cfg, df, seg, sess.seg_onsets, sess.boundaries, log=lambda *a: None)
+        on = stimuli.grating_trial_onsets(sess, seg, size_deg, direction)
         mz = zscore_rows(population_matrix(sess.spike_trains, cids, on, bins, sigma), base)
         ax = fig.add_subplot(gs[0, k])
         im = ax.imshow(mz, aspect='auto', origin='lower', extent=[bc[0] * 1000, bc[-1] * 1000, 0, len(cids)],

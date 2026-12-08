@@ -93,6 +93,43 @@ DEFAULTS = {
         'small_sweep_40dps': 2.5,  'small_sweep_50dps': 2.0,
     },
 
+    # ---- moving-stimulus geometry not in the old logs ----
+    'sweep_ele_deg':        None,    # sweep elevation (None = unknown: RF entry along azimuth only)
+    'large_sweep_speed_dps': 25.0,
+    'large_sweep_diam_deg': 50.0,
+    'bar_width_deg':        5.0,     # Baden moving bar width
+
+    # ---- anticipation (response before the stimulus reaches the RF) ----
+    'antic_rf_sigma':       2.0,     # RF edge for entry = this many sigma of the Gaussian RF fit
+    'antic_k_sd':           3.0,     # onset: rate > baseline mean + k x SD ...
+    'antic_min_ms':         30.0,    # ... for at least this long
+    'antic_pre_window_s':   0.2,     # pre-entry window tested against the grey baseline
+    'antic_allow_ms':       0.0,     # latency allowance: anticipatory = onset before entry + this
+    'antic_bin_s':          0.01,
+    'antic_sigma_bins':     2.0,
+    'eye_correction':       True,    # shift each trial's RF by the eye position (pupil) vs RF mapping
+    'eye_x_sign':           1.0,     # pupil camera x -> azimuth sign
+    'eye_y_sign':           -1.0,    # pupil camera y (down) -> elevation sign
+    'scanout_correction':   True,    # RF row vs photodiode-patch row, top-to-bottom scan-out
+    'screen_fps':           60.0,
+    'pd_y_deg':             -42.0,   # photodiode patch elevation (PsychoPy and VisRig: -42 deg)
+
+    # ---- LiveRF recorded battery (run code PREF<n>) ----
+    'battery_dir':          '',      # extra folder with <run>_LiveRF_battery.json (blank = search)
+    'prepared_dir':         '',      # Neuropixels Viewer prepared folder (recording.json); blank = auto
+    'battery_ttl':          'auto',  # 'auto', or the TTL line: '<line>' / '<name>:<line>' (prepared folder)
+    'battery_pd_correct':   True,
+    'aux_pd_channel':       'auto',  # photodiode channel in aux.bin (prepared folders): name, index or 'auto'
+    'visrig_dir':           '',      # VisRig data folder (blank = search next to the recording)
+    'oe_ttl_line':          'auto',  # Open Ephys TTL line for VisRig runs: 'auto', '<line>' or '<name>:<line>'
+    'battery_pd_window_s':  0.15,    # search window for the photodiode step after each TTL edge
+    'battery_latency_s':    0.03,    # response window starts this long after onset
+    'battery_baseline_s':   0.5,     # grey before onset used as baseline
+    'battery_test':         'ttest', # paired test vs baseline / between pairs: ttest | wilcoxon
+    'battery_alpha':        0.05,
+    'battery_ch_radius_um': 50.0,    # channel-based assignment: unit within this distance of a target channel
+    'battery_source':       '',      # LiveRF source (probe) name; blank = matched / first
+
     # ---- photodiode correction (P1) ----
     'pd_segment':          'P1',
     'pd_analog_ch':        0,
@@ -365,6 +402,43 @@ FIELD_GROUPS = [
         ('max_clusters', 'Max clusters', 'int'),
         ('sigma_per_speed', 'Sweep smoothing per speed', 'json'),
         ('blink_loom_conditions', 'Blink/loom picker conditions', 'json'),
+    ]),
+    ('VisRig / Open Ephys', [
+        ('visrig_dir', 'VisRig data folder (blank = search)', 'path_dir'),
+        ('prepared_dir', 'Neuropixels Viewer prepared folder (blank = auto)', 'path_dir'),
+        ('oe_ttl_line', 'TTL line (auto, <line> or <name>:<line>)', 'str'),
+        ('aux_pd_channel', 'Photodiode channel in aux.bin (auto, name or index)', 'str'),
+    ]),
+    ('Anticipation', [
+        ('antic_rf_sigma', 'RF edge (sigma of the Gaussian fit)', 'float'),
+        ('antic_k_sd', 'Onset threshold (baseline SDs)', 'float'),
+        ('antic_min_ms', 'Onset: above threshold for (ms)', 'float'),
+        ('antic_pre_window_s', 'Pre-entry test window (s)', 'float'),
+        ('antic_allow_ms', 'Latency allowance after RF entry (ms)', 'float'),
+        ('antic_bin_s', 'Bin (s)', 'float'),
+        ('antic_sigma_bins', 'Smoothing (bins)', 'float'),
+        ('eye_correction', 'Correct RF position for eye movements', 'bool'),
+        ('eye_x_sign', 'Pupil x -> azimuth sign (+1 / -1)', 'float'),
+        ('eye_y_sign', 'Pupil y -> elevation sign (+1 / -1)', 'float'),
+        ('scanout_correction', 'Screen scan-out correction', 'bool'),
+        ('screen_fps', 'Screen refresh (Hz)', 'float'),
+        ('pd_y_deg', 'Photodiode patch elevation (deg)', 'float'),
+        ('bar_width_deg', 'Baden bar width (deg)', 'float'),
+        ('sweep_ele_deg', 'Sweep elevation (deg, null = unknown)', 'json'),
+        ('large_sweep_speed_dps', 'Large sweep speed (deg/s)', 'float'),
+        ('large_sweep_diam_deg', 'Large sweep diameter (deg)', 'float'),
+    ]),
+    ('LiveRF battery', [
+        ('battery_dir', 'Folder with _LiveRF_battery.json (blank = search)', 'path_dir'),
+        ('battery_ttl', 'TTL line (auto, <line> or <name>:<line>)', 'str'),
+        ('battery_pd_correct', 'Photodiode-correct onsets', 'bool'),
+        ('battery_pd_window_s', 'Photodiode search window (s)', 'float'),
+        ('battery_latency_s', 'Response latency (s)', 'float'),
+        ('battery_baseline_s', 'Baseline before onset (s)', 'float'),
+        ('battery_test', 'Paired test (ttest / wilcoxon)', 'str'),
+        ('battery_alpha', 'Significance level', 'float'),
+        ('battery_ch_radius_um', 'Channel assignment radius (µm)', 'float'),
+        ('battery_source', 'LiveRF source / probe (blank = auto)', 'str'),
     ]),
     ('CCF & pupil', [
         ('ccf_segment', 'CCF segment', 'str'),

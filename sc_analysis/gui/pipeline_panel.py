@@ -5,11 +5,11 @@ from ..core import pipeline
 from ..core.session import STEPS
 
 HELP = {
-    'boundaries': 'Read fileTimeSecs from each segment .ap.meta -> segment_boundaries.json',
-    'ttl': 'Extract TTL / photodiode edges from every OBX file (per-segment overrides in settings)',
-    'b1': 'Pair B1 photodiode edges with the Baden protocol timeline',
-    'stimuli': 'Parse PsychoPy CSVs into condition onsets (P1, gratings) + RFM frame times',
-    'pd': 'Photodiode-corrected onsets for every P1 TTL (peak-to-trough method)',
+    'boundaries': 'SpikeGLX: fileTimeSecs of each segment .ap.meta; VisRig/Open Ephys: runs in recording.json -> segment_boundaries.json',
+    'ttl': 'SpikeGLX: TTL edges from every OBX file; VisRig: match each run\'s _ttl.csv to the Open Ephys TTL edges (clock fit)',
+    'b1': 'SpikeGLX: pair B1 photodiode edges with the Baden protocol; VisRig: label from the Baden run\'s events (photodiode-corrected)',
+    'stimuli': 'Parse PsychoPy CSVs or VisRig event logs into condition onsets (P1, gratings) + RFM frame times',
+    'pd': 'Photodiode-corrected onsets for every P1 TTL (SpikeGLX: peak-to-trough; VisRig: patch step in aux.bin)',
     'sta': 'Spike-triggered averages for each usable RFM segment (+ combined)',
     'rffit': '2-D Gaussian fits of every STA',
     'rfmode': 'Apply RF mode / SNR / diameter / shift criteria -> rf_results_clean.npy',
