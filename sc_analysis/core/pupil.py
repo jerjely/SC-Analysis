@@ -156,9 +156,10 @@ def align_grating_segment(sess, seg, force=False, log=print, progress=None, canc
     cfg = sess.cfg
     folder, pupil_avi, screen_avi, h5 = seg_files(cfg, seg)
     log('\n{}\nPupil alignment - {} ({})'.format('=' * 50, seg, folder))
-    for name, f in [('pupil AVI', pupil_avi), ('screen AVI', screen_avi), ('DLC h5', h5)]:
+    for name, f in [('pupil AVI', pupil_avi), ('screen AVI', screen_avi)]:
         if not f:
             raise FileNotFoundError('No {} in {}'.format(name, folder))
+    pupil_source(cfg, h5)
     b = sess.boundaries[seg]
     dur = b['end_s'] - b['start_s']
     n_p, n_s = frame_count(pupil_avi), frame_count(screen_avi)
@@ -199,7 +200,7 @@ def align_grating_segment(sess, seg, force=False, log=print, progress=None, canc
     np.save(os.path.join(cfg.save_dir, 'pupil_frame_times_imec_{}.npy'.format(seg)), t_final)
     log('  Saved pupil_frame_times_imec_{}.npy  ({:.2f}-{:.2f}s, segment {:.2f}-{:.2f}s)'.format(
         seg, t_final[0], t_final[-1], b['start_s'], b['end_s']))
-    return finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, log)
+    return finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, log, progress, cancel)
 
 
 def match_events(screen_t, ttl_times, max_diff_s=5.0):
@@ -220,9 +221,10 @@ def align_p1_segment(sess, seg='P1', force=False, white_thresh=128.0, blink_max=
     cfg = sess.cfg
     folder, pupil_avi, screen_avi, h5 = seg_files(cfg, seg)
     log('\n{}\nPupil alignment - {} (blink/loom matching)'.format('=' * 50, seg))
-    for name, f in [('pupil AVI', pupil_avi), ('screen AVI', screen_avi), ('DLC h5', h5)]:
+    for name, f in [('pupil AVI', pupil_avi), ('screen AVI', screen_avi)]:
         if not f:
             raise FileNotFoundError('No {} in {}'.format(name, folder))
+    pupil_source(cfg, h5)
     b = sess.boundaries[seg]
     dur = b['end_s'] - b['start_s']
     n_s, n_p = frame_count(screen_avi), frame_count(pupil_avi)
@@ -268,19 +270,48 @@ def align_p1_segment(sess, seg='P1', force=False, white_thresh=128.0, blink_max=
     t_final = slope * (np.arange(n_p) / fps_p) + icpt - off
     np.save(os.path.join(cfg.save_dir, 'pupil_frame_times_imec_{}.npy'.format(seg)), t_final)
     log('  Saved pupil_frame_times_imec_{}.npy'.format(seg))
-    out = finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, log)
+    out = finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, log, progress, cancel)
     out['align_pairs'] = (st, it, res)
     return out
 
 
-def finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, log):
-    d = dlc_pupil(sess.cfg, h5, fps_p)
+def pupil_source(cfg, h5):
+    src = str(cfg.get('pupil_source', 'auto')).lower()
+    if src == 'dlc' or (src == 'auto' and h5):
+        if not h5:
+            raise FileNotFoundError('pupil_source = dlc but there is no DeepLabCut .h5 for this segment')
+        return 'dlc'
+    return 'detect'
+
+
+def pupil_traces(sess, seg, h5, fps, log=print, progress=None, cancel=None, cached_only=False):
+    """Pupil x / y / diameter per eye-video frame: DeepLabCut (.h5) or the built-in detector."""
+    from . import pupil_detect
+    cfg = sess.cfg
+    if pupil_source(cfg, h5) == 'dlc':
+        d = dlc_pupil(cfg, h5, fps)
+        d['source'] = 'DeepLabCut'
+        return d
+    if cached_only and not os.path.exists(pupil_detect.cache_path(cfg, seg)):
+        return None
+    _, avi, _, _ = seg_files(cfg, seg)
+    if not avi:
+        raise FileNotFoundError('No eye video (<prefix>_{}.avi) in {}'.format(seg, cfg.seg_psychopy_folder(seg)))
+    df = pupil_detect.detect_video(cfg, seg, avi, log=log, progress=progress, cancel=cancel)
+    return pupil_detect.to_traces(df, fps)
+
+
+def finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, log, progress=None, cancel=None,
+                 cached_only=False):
+    d = pupil_traces(sess, seg, h5, fps_p, log, progress, cancel, cached_only)
+    if d is None:
+        return None
     n = min(len(t_final), len(d['pupil_x']))
     for k in ['pupil_x', 'pupil_y', 'pupil_x_sm', 'pupil_y_sm', 'diam', 'diam_sm']:
         if d.get(k) is not None:
             d[k] = d[k][:n]
-    log('  Pupil x: {} frames | NaN {:.1f}% | range {:.1f}-{:.1f}px'.format(
-        n, d['nan_frac'] * 100, np.nanmin(d['pupil_x']), np.nanmax(d['pupil_x'])))
+    log('  Pupil x ({}): {} frames | lost {:.1f}% | range {:.1f}-{:.1f}px'.format(
+        d.get('source', ''), n, d['nan_frac'] * 100, np.nanmin(d['pupil_x']), np.nanmax(d['pupil_x'])))
     d.update({'seg': seg, 'pupil_imec_t': t_final[:n], 'pupil_fps': fps_p, 'slope': slope,
               'intercept': icpt, 'cam_offset_s': off, 'lum': lum, 'fps_screen': fps_s})
     sess.results.setdefault('pupil', {})[seg] = d
@@ -297,13 +328,136 @@ def load_pupil(sess, seg):
         return None
     t = np.load(p)
     _, _, _, h5 = seg_files(cfg, seg)
-    if not h5:
-        return None
     b = sess.boundaries[seg]
     fps = len(t) / (b['end_s'] - b['start_s'])
     lp = os.path.join(cfg.save_dir, 'screen_luminance_{}.npy'.format(seg))
     lum = np.load(lp) if os.path.exists(lp) else None
-    return finish_pupil(sess, seg, t, fps, h5, lum, None, None, None, None, lambda *a: None)
+    try:
+        return finish_pupil(sess, seg, t, fps, h5, lum, None, None, None, None, lambda *a: None, cached_only=True)
+    except FileNotFoundError:
+        return None
+
+
+def _luminance_events(lum, fps, min_sep_s=0.3, k=6.0):
+    """Frames where the screen luminance jumps (full-field steps / flashes)."""
+    d = np.diff(gaussian_filter1d(lum.astype(float), 0.7))
+    mad = np.median(np.abs(d - np.median(d))) * 1.4826 + 1e-6
+    pk, _ = find_peaks(np.abs(d), height=k * mad, distance=max(1, int(min_sep_s * fps)))
+    return (pk + 1) / fps
+
+
+def fit_event_times(screen_t, ref_t, tol=0.06, max_shift=20.0):
+    """Robust screen-time -> recording-time fit from unlabelled event lists: try the offsets that
+    pair any of the first screen events with any of the first reference events, keep the one that
+    pairs the most events within tol, then refine with a linear fit."""
+    screen_t, ref_t = np.sort(np.asarray(screen_t)), np.sort(np.asarray(ref_t))
+    if len(screen_t) < 3 or len(ref_t) < 3:
+        raise ValueError('too few events ({} screen, {} expected)'.format(len(screen_t), len(ref_t)))
+    best = (0, 0.0)
+    for a in screen_t[:15]:
+        for b in ref_t[:15]:
+            off = b - a
+            j = np.searchsorted(ref_t, screen_t + off)
+            j0, j1 = np.clip(j - 1, 0, len(ref_t) - 1), np.clip(j, 0, len(ref_t) - 1)
+            dd = np.minimum(np.abs(ref_t[j0] - screen_t - off), np.abs(ref_t[j1] - screen_t - off))
+            n = int((dd < tol).sum())
+            if n > best[0]:
+                best = (n, off)
+    slope, icpt = 1.0, best[1]
+    for _ in range(3):
+        pred = slope * screen_t + icpt
+        j = np.clip(np.searchsorted(ref_t, pred), 1, len(ref_t) - 1)
+        jj = np.where(np.abs(ref_t[j - 1] - pred) < np.abs(ref_t[j] - pred), j - 1, j)
+        ok = np.abs(ref_t[jj] - pred) < tol
+        if ok.sum() < 3:
+            break
+        slope, icpt, r, _, _ = linregress(screen_t[ok], ref_t[jj][ok])
+    res = (ref_t[jj][ok] - (slope * screen_t[ok] + icpt)) * 1000
+    return slope, icpt, int(ok.sum()), float(np.std(res)) if ok.any() else np.nan
+
+
+def align_b1_segment(sess, seg=None, force=False, log=print, progress=None, cancel=None):
+    """Baden: screen-video luminance jumps (steps, colour flashes) matched to the photodiode-timed
+    B1 events, then the eye video gets the same clock (minus the camera offset)."""
+    if _is_visrig(sess):
+        return visrig_pupil(sess, seg or sess.cfg.b1_segment, log)
+    cfg = sess.cfg
+    seg = seg or cfg.b1_segment
+    folder, pupil_avi, screen_avi, h5 = seg_files(cfg, seg)
+    log('\n{}\nPupil alignment - {} (screen flashes vs Baden events)'.format('=' * 50, seg))
+    for name, f in [('pupil AVI', pupil_avi), ('screen AVI', screen_avi)]:
+        if not f:
+            raise FileNotFoundError('No {} in {}'.format(name, folder))
+    pupil_source(cfg, h5)
+    b = sess.boundaries[seg]
+    dur = b['end_s'] - b['start_s']
+    n_s, n_p = frame_count(screen_avi), frame_count(pupil_avi)
+    fps_s, fps_p = n_s / dur, n_p / dur
+    lum = screen_luminance(cfg, seg, screen_avi, force, log, progress, cancel)
+    st = _luminance_events(lum, fps_s)
+    df = sess.df_b1
+    ref = np.sort(df.loc[df['routine'].isin(['step', 'colour']), 'onset_s'].values.astype(float))
+    slope, icpt, n, sd = fit_event_times(st, ref)
+    log('  {} screen events, {} step/colour onsets | {} pairs, residual sd {:.1f} ms'.format(len(st), len(ref), n, sd))
+    if n < 5:
+        raise ValueError('Could not match the screen video to the Baden events ({} pairs)'.format(n))
+    off = float(cfg.pupil_cam_offset_s)
+    t_final = slope * (np.arange(n_p) / fps_p) + icpt - off
+    np.save(os.path.join(cfg.save_dir, 'pupil_frame_times_imec_{}.npy'.format(seg)), t_final)
+    log('  Saved pupil_frame_times_imec_{}.npy'.format(seg))
+    return finish_pupil(sess, seg, t_final, fps_p, h5, lum, fps_s, slope, icpt, off, log, progress, cancel)
+
+
+def align_uniform_segment(sess, seg, force=False, log=print, progress=None, cancel=None):
+    """No stimulus events to match (RFM, spontaneous): the eye-video frames are spread evenly over the
+    segment. Good for medians (e.g. the eye position during RF mapping), not for trial timing."""
+    if _is_visrig(sess):
+        return visrig_pupil(sess, seg, log)
+    cfg = sess.cfg
+    folder, pupil_avi, _, h5 = seg_files(cfg, seg)
+    if not pupil_avi:
+        raise FileNotFoundError('No eye video in {}'.format(folder))
+    pupil_source(cfg, h5)
+    b = sess.boundaries[seg]
+    n_p = frame_count(pupil_avi)
+    fps_p = n_p / (b['end_s'] - b['start_s'])
+    t_final = b['start_s'] + np.arange(n_p) / fps_p
+    np.save(os.path.join(cfg.save_dir, 'pupil_frame_times_imec_{}.npy'.format(seg)), t_final)
+    log('\n{}: eye video frames spread over the segment ({} frames, {:.2f} fps; approximate timing)'.format(
+        seg, n_p, fps_p))
+    d = finish_pupil(sess, seg, t_final, fps_p, h5, None, None, 1.0, b['start_s'], 0.0, log, progress, cancel)
+    if d is not None:
+        d['timing'] = 'approximate (frames spread over the segment)'
+    return d
+
+
+def align_any(sess, seg, force=False, log=print, progress=None, cancel=None):
+    """The right alignment for the segment: gratings, P1, B1 by their screen events, others uniform."""
+    if seg.startswith('G'):
+        return align_grating_segment(sess, seg, force, log, progress, cancel)
+    if seg == 'P1':
+        return align_p1_segment(sess, seg, force, log=log, progress=progress, cancel=cancel)
+    if seg == sess.cfg.b1_segment:
+        return align_b1_segment(sess, seg, force, log, progress, cancel)
+    return align_uniform_segment(sess, seg, force, log, progress, cancel)
+
+
+def segments_with_video(sess):
+    if _is_visrig(sess):
+        from . import visrig
+        try:
+            sy = visrig.load_sync(sess)
+        except Exception:
+            return []
+        return [s for s in sess.order if s in sy and os.path.exists(sy[s]['base'] + '_pupil.csv')]
+    out = []
+    for s in sess.order:
+        try:
+            if seg_files(sess.cfg, s)[1]:
+                out.append(s)
+        except Exception:
+            pass
+    return out
 
 
 def get_pupil(sess, seg):

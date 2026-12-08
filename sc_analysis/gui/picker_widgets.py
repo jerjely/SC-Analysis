@@ -32,7 +32,7 @@ class _PickerBase(QtWidgets.QWidget):
         ll.addWidget(QtWidgets.QLabel('<b>{}</b>'.format(self.title)))
         h = QtWidgets.QLabel('Left click = mark peak · right click = undo last in panel\n'
                              'Enter/N = accept + next · S = skip · P = previous\nSaved after every accepted cell.')
-        h.setWordWrap(True); h.setStyleSheet('color:#666')
+        h.setWordWrap(True); h.setObjectName('hint')
         ll.addWidget(h)
         self.only_todo = QtWidgets.QCheckBox('Show only cells not yet picked')
         self.only_todo.toggled.connect(self._fill)
@@ -49,7 +49,7 @@ class _PickerBase(QtWidgets.QWidget):
         b = QtWidgets.QPushButton('Clear marks'); b.clicked.connect(self._clear); g.addWidget(b, 2, 0)
         b = QtWidgets.QPushButton('Delete saved'); b.clicked.connect(self._delete_saved); g.addWidget(b, 2, 1)
         self.accept_btn = QtWidgets.QPushButton('✔ Accept + next (Enter)')
-        self.accept_btn.setStyleSheet('font-weight:bold; padding:6px')
+        self.accept_btn.setObjectName('primary')
         self.accept_btn.clicked.connect(self.accept)
         g.addWidget(self.accept_btn, 3, 0, 1, 2)
         ll.addLayout(g)

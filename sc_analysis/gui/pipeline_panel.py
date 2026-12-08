@@ -9,7 +9,8 @@ HELP = {
     'ttl': 'SpikeGLX: TTL edges from every OBX file; VisRig: match each run\'s _ttl.csv to the Open Ephys TTL edges (clock fit)',
     'b1': 'SpikeGLX: pair B1 photodiode edges with the Baden protocol; VisRig: label from the Baden run\'s events (photodiode-corrected)',
     'stimuli': 'Parse PsychoPy CSVs or VisRig event logs into condition onsets (P1, gratings) + RFM frame times',
-    'pd': 'Photodiode-corrected onsets for every P1 TTL (SpikeGLX: peak-to-trough; VisRig: patch step in aux.bin)',
+    'pd': 'Photodiode-correct the onsets of every segment (P1, gratings, RFM frames, battery...) - SpikeGLX: '
+          'peak-to-trough on the OBX photodiode; VisRig: patch step in aux.bin. Applied when onsets are loaded.',
     'sta': 'Spike-triggered averages for each usable RFM segment (+ combined)',
     'rffit': '2-D Gaussian fits of every STA',
     'rfmode': 'Apply RF mode / SNR / diameter / shift criteria -> rf_results_clean.npy',
@@ -27,9 +28,12 @@ class PipelinePanel(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         grid = QtWidgets.QGridLayout()
+        grid.setVerticalSpacing(4)
+        grid.setHorizontalSpacing(6)
         for i, (key, label, _) in enumerate(STEPS):
-            st = QtWidgets.QLabel('○')
+            st = QtWidgets.QLabel('●')
             st.setFixedWidth(18)
+            st.setAlignment(QtCore.Qt.AlignCenter)
             lb = QtWidgets.QLabel(label)
             lb.setToolTip(HELP.get(key, ''))
             b = QtWidgets.QPushButton('Run')
@@ -43,6 +47,7 @@ class PipelinePanel(QtWidgets.QWidget):
         lay.addWidget(self.overwrite)
         h = QtWidgets.QHBoxLayout()
         self.all_btn = QtWidgets.QPushButton('Run all missing')
+        self.all_btn.setObjectName('primary')
         self.all_btn.clicked.connect(self.run_all)
         self.cancel_btn = QtWidgets.QPushButton('Cancel')
         self.cancel_btn.clicked.connect(self._cancel)
@@ -56,10 +61,10 @@ class PipelinePanel(QtWidgets.QWidget):
         for key, (st, lb, b) in self.rows.items():
             done = sess.step_done(key)
             if key == 'b1' and sess.cfg.b1_segment not in (sess.order if sess.step_done('boundaries') else []):
-                st.setText('–'); st.setStyleSheet('color:#999'); st.setToolTip('no B1 segment')
+                st.setText('–'); st.setStyleSheet('color:#b3b9c6'); st.setToolTip('no B1 segment')
                 continue
-            st.setText('✔' if done else '○')
-            st.setStyleSheet('color: #2e7d32; font-weight: bold' if done else 'color: #999')
+            st.setText('●')
+            st.setStyleSheet('color: #2e9d55; font-size: 13pt' if done else 'color: #c9ced8; font-size: 13pt')
             st.setToolTip('done' if done else 'not run yet')
 
     def run(self, key, then=None):

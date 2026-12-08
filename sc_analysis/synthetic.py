@@ -360,30 +360,51 @@ def make_synthetic(ROOT, PREFIX='2026.01.01_DEMO_SC', seed=1, n_units=36, n_fram
                 rows.append({'ttl_time': py_t, 'grating.stopped': py_t + 10.0, 'degrees': deg, 'phase': ph * 0.5})
             pd.DataFrame(rows).to_csv(os.path.join(pp, '{}_{}'.format(PREFIX, seg), 'grating_2026.csv'), index=False)
 
-        # eye + screen videos with DLC for G2 and P1
+        # eye + screen videos. G2 and P1 also get a DeepLabCut .h5 (DLC path); B1 and RFM1 only have
+        # the eye video with a dark pupil, so the built-in pupil detector is used for them.
         try:
             import cv2
-            for seg in ['G2', 'P1']:
+            yy, xx = np.mgrid[0:48, 0:64]
+            eye_truth = {}
+            for seg in ['G2', 'P1', 'B1', 'RFM1']:
                 folder = os.path.join(pp, '{}_{}'.format(PREFIX, seg))
+                os.makedirs(folder, exist_ok=True)
                 dur = segs[seg]['dur']
                 fps = 30.0
                 nfr = int(dur * fps)
-                sw = _video_writer(cv2, os.path.join(folder, '{}_{}_screen.avi'.format(PREFIX, seg)),
-                                     fps, (64, 36))
+                sw = None
+                if seg != 'RFM1':
+                    sw = _video_writer(cv2, os.path.join(folder, '{}_{}_screen.avi'.format(PREFIX, seg)),
+                                       fps, (64, 36))
                 pw = _video_writer(cv2, os.path.join(folder, '{}_{}.avi'.format(PREFIX, seg)),
-                                     fps, (32, 24))
+                                   fps, (64, 48))
                 s0_ = segs[seg]['start']
                 x_eye = np.zeros(nfr)
+                base_x = 3.0 if seg == 'RFM1' else 0.0          # eye sat 3 px off during RF mapping
                 for i in range(nfr):
                     tg = s0_ + i / fps
-                    v = int(np.clip(125 + 100 * lum[min(int(tg / DT), nt - 1)], 0, 255))
-                    img = np.full((36, 64, 3), v, np.uint8)
-                    if seg == 'G2':
-                        img = (img + (np.sin(np.arange(64) / 3 + i * 0.3) * 30)[None, :, None]).clip(0, 255).astype(np.uint8)
-                    sw.write(img)
-                    pw.write(np.full((24, 32, 3), 80, np.uint8))
-                    x_eye[i] = 5 * ((i / fps * 0.8) % 1.0) if abs(lum[min(int(tg / DT), nt - 1)]) > 0.2 else 0
-                sw.release(); pw.release()
+                    lv = lum[min(int(tg / DT), nt - 1)]
+                    if sw is not None:
+                        v = int(np.clip(125 + 100 * lv, 0, 255))
+                        img = np.full((36, 64, 3), v, np.uint8)
+                        if seg == 'G2':
+                            img = (img + (np.sin(np.arange(64) / 3 + i * 0.3) * 30)[None, :, None]).clip(0, 255).astype(np.uint8)
+                        sw.write(img)
+                    x_eye[i] = base_x + (5 * ((i / fps * 0.8) % 1.0) if abs(lv) > 0.2 else 0)
+                    cx, cy = 32 + x_eye[i], 24.0
+                    r2 = (xx - cx) ** 2 + (yy - cy) ** 2
+                    eye = np.full((48, 64), 175.0)
+                    eye[(xx - 32) ** 2 + (yy - 24) ** 2 <= 15 ** 2] = 115.0      # iris
+                    eye[r2 <= 5.0 ** 2] = 25.0                                   # pupil
+                    eye[(xx - cx - 2) ** 2 + (yy - cy + 2) ** 2 <= 1.2] = 250.0   # glint
+                    eye = np.clip(eye + rng.normal(0, 4, eye.shape), 0, 255).astype(np.uint8)
+                    pw.write(np.repeat(eye[:, :, None], 3, axis=2))
+                if sw is not None:
+                    sw.release()
+                pw.release()
+                eye_truth[seg] = {'fps': fps, 'x_px': [float(v) for v in x_eye[::3]], 'step': 3}
+                if seg not in ('G2', 'P1'):
+                    continue
                 cols = pd.MultiIndex.from_product([['DLC_resnet50'], ['Dorsal', 'Ventral', 'Nasal', 'Temporal'],
                                                    ['x', 'y', 'likelihood']], names=['scorer', 'bodyparts', 'coords'])
                 dat = np.zeros((nfr, len(cols)))
@@ -392,6 +413,8 @@ def make_synthetic(ROOT, PREFIX='2026.01.01_DEMO_SC', seed=1, n_units=36, n_fram
                     dat[:, 3 * j + 1] = 80 + dy + rng.normal(0, 0.2, nfr)
                     dat[:, 3 * j + 2] = 0.95
                 pd.DataFrame(dat, columns=cols).to_hdf(os.path.join(folder, '{}_{}DLC.h5'.format(PREFIX, seg)), key='df')
+            with open(os.path.join(ROOT, 'eye_truth.json'), 'w') as f:
+                json.dump(eye_truth, f)
             print('videos written')
         except Exception as e:
             print('video step skipped:', e)

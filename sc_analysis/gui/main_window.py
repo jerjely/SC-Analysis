@@ -22,6 +22,8 @@ from .anticipation_tab import AnticipationTab
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, session_path=None):
         super().__init__()
+        from . import theme
+        theme.apply()
         self.setWindowTitle('SC Analysis')
         self.resize(1500, 950)
         self.settings = QtCore.QSettings('VolgyiLab', 'SCAnalysis')
@@ -34,6 +36,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.runner = TaskRunner(self, self.pbar, sb)
 
         self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.setElideMode(QtCore.Qt.ElideNone)
         self.rec_tab = RecordingTab(sg)
         self.overview = OverviewTab(sg)
         self.rf_tab = RFTab(sg)
@@ -72,7 +77,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bl = QtWidgets.QVBoxLayout(box); bl.setContentsMargins(0, 0, 0, 0)
         self.sess_label = QtWidgets.QLabel('No session')
         self.sess_label.setWordWrap(True)
-        self.sess_label.setStyleSheet('font-weight:bold; padding:4px')
+        self.sess_label.setObjectName('header')
         bl.addWidget(self.sess_label)
         bset = QtWidgets.QPushButton('Session settings…')
         bset.clicked.connect(self.edit_settings)
@@ -85,7 +90,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.logw = QtWidgets.QPlainTextEdit()
         self.logw.setReadOnly(True)
         self.logw.setMaximumBlockCount(20000)
-        self.logw.setStyleSheet('font-family: Consolas, Menlo, monospace; font-size: 9pt;')
+        self.logw.setObjectName('mono')
         LOG.message.connect(self._append_log)
         dl = QtWidgets.QDockWidget('Log', self)
         dl.setObjectName('log')
@@ -146,7 +151,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def _update_label(self):
         c = self.sess.cfg
         if c.save_dir:
-            self.sess_label.setText('{}\n{}'.format(c.session_id, c.save_dir))
+            self.sess_label.setText('<span style="font-size:11pt">{}</span><br>'
+                                    '<span style="color:#b9c3dc; font-weight:400">{}</span>'.format(
+                                        c.session_id, c.save_dir))
+            self.sess_label.setToolTip(c.save_dir)
             self.setWindowTitle('SC Analysis — {}'.format(c.session_id))
         else:
             self.sess_label.setText('No session — File > New session from Kilosort folder, or File > Open session')
@@ -289,7 +297,8 @@ def main(argv=None):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(argv)
     app.setApplicationName('SC Analysis')
     app.setWindowIcon(app_icon())
-    app.setStyle('Fusion')
+    from . import theme
+    theme.apply(app)
     args = [a for a in argv[1:] if not a.startswith('-psn_')]   # macOS Finder adds -psn_…
     path = args[0] if args else None
     w = MainWindow(path)

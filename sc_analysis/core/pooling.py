@@ -256,7 +256,7 @@ def segment_bounds(sizes):
 
 
 def run_pooled(P, n_components=8, k_min=2, k_max=30, n_init_bic=10, n_init_final=20, fixed_k=0, seed=0,
-               log=print, progress=None):
+               log=print, progress=None, min_cluster_size=10):
     from sklearn.decomposition import SparsePCA
     from sklearn.mixture import GaussianMixture
     X, df = P['X'], P['df']
@@ -267,7 +267,10 @@ def run_pooled(P, n_components=8, k_min=2, k_max=30, n_init_bic=10, n_init_final
     spca = SparsePCA(n_components=nc, random_state=seed)
     Z = spca.fit_transform(X[q])
     log('SparsePCA: {} QI-pass units -> {} components'.format(int(q.sum()), nc))
-    ks = list(range(max(1, k_min), max(k_min, min(k_max, int(q.sum()) - 1)) + 1))
+    # cap k so clusters average >= min_cluster_size units; otherwise a diagonal GMM lowers its BIC
+    # by isolating single units and the BIC curve runs to n - 1
+    k_top = min(k_max, int(q.sum()) - 1, max(k_min, int(q.sum()) // max(1, int(min_cluster_size or 1))))
+    ks = list(range(max(1, k_min), max(k_min, k_top) + 1))
     bics = []
     if fixed_k:
         best = int(fixed_k)

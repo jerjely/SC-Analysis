@@ -364,11 +364,18 @@ def photodiode(sess, segrec, edges, ttl_meta=None):
 
 
 def pd_step_onsets(pd, edges, window_s=0.15, min_snr=4.0):
-    """For each TTL edge, the time the photodiode crosses half-way to its new level (NaN if no step)."""
+    """For each TTL edge, the time the photodiode crosses half-way to its new level (NaN if no step).
+    The level before and after is read only up to the neighbouring edges (frames can be short)."""
+    edges = np.asarray(edges, float)
     out = np.full(len(edges), np.nan)
+    gaps = np.diff(edges)
     for i, t in enumerate(edges):
-        _, pre = pd.window(t - 0.06, t - 0.002)
-        tt, y = pd.window(t - 0.002, t + window_s)
+        before = min(0.06, 0.8 * gaps[i - 1]) if i > 0 else 0.06
+        win = min(window_s, 0.85 * gaps[i]) if i < len(gaps) else window_s
+        if before < 0.008 or win < 0.01:
+            continue
+        _, pre = pd.window(t - before, t - 0.002)
+        tt, y = pd.window(t - 0.002, t + win)
         if len(pre) < 4 or len(y) < 8:
             continue
         lo = np.median(pre)

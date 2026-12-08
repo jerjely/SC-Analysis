@@ -35,7 +35,7 @@ class PooledTab(QtWidgets.QWidget):
         fl = QtWidgets.QHBoxLayout()
         self.list_label = QtWidgets.QLabel('No recording list')
         self.list_label.setWordWrap(True)
-        self.list_label.setStyleSheet('font-weight:bold')
+        self.list_label.setObjectName('title')
         fl.addWidget(self.list_label, 1)
         for txt, fn in [('New…', self.new_list), ('Open…', self.open_list)]:
             b = QtWidgets.QPushButton(txt); b.clicked.connect(fn); fl.addWidget(b)
@@ -63,12 +63,16 @@ class PooledTab(QtWidgets.QWidget):
         self.kmax = QtWidgets.QSpinBox(); self.kmax.setRange(2, 200); self.kmax.setValue(30)
         self.fixk = QtWidgets.QSpinBox(); self.fixk.setRange(0, 200); self.fixk.setSpecialValueText('BIC')
         self.seed = QtWidgets.QSpinBox(); self.seed.setRange(0, 10 ** 6)
+        self.mcs = QtWidgets.QSpinBox(); self.mcs.setRange(1, 100); self.mcs.setValue(10)
+        self.mcs.setToolTip('BIC search stops at (QI-pass units / this). Stops BIC giving single units\n'
+                            'their own cluster when there are few units.')
         f.addRow('SparsePCA components', self.ncomp)
         f.addRow('k range (BIC)', self._row(self.kmin, self.kmax))
         f.addRow('Fixed k (0 = BIC)', self.fixk)
+        f.addRow('Min units per cluster', self.mcs)
         f.addRow('Random seed', self.seed)
         rb = QtWidgets.QPushButton('Run pooled classification')
-        rb.setStyleSheet('font-weight:bold; padding:6px')
+        rb.setObjectName('primary')
         rb.clicked.connect(self.run_pooled)
         f.addRow(rb)
         ll.addWidget(box)
@@ -247,7 +251,7 @@ class PooledTab(QtWidgets.QWidget):
             QtWidgets.QMessageBox.information(self, 'Pooled classification', 'Add and tick recordings first.')
             return
         kw = dict(n_components=self.ncomp.value(), k_min=self.kmin.value(), k_max=self.kmax.value(),
-                  fixed_k=self.fixk.value(), seed=self.seed.value())
+                  fixed_k=self.fixk.value(), seed=self.seed.value(), min_cluster_size=self.mcs.value())
         rl = self.state.rl
 
         def job(log=print, progress=None):
@@ -275,7 +279,7 @@ class PooledTab(QtWidgets.QWidget):
         rl = self.state.rl
         s = rl.settings or {}
         for w, k in [(self.ncomp, 'n_components'), (self.kmin, 'k_min'), (self.kmax, 'k_max'),
-                     (self.fixk, 'fixed_k'), (self.seed, 'seed')]:
+                     (self.fixk, 'fixed_k'), (self.seed, 'seed'), (self.mcs, 'min_cluster_size')]:
             if k in s:
                 w.setValue(int(s[k]))
         self.tabs.refresh()

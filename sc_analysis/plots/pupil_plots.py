@@ -1,5 +1,8 @@
 """Pupil / OKN figures (cells PUP2-PUP5, 142-148, 153, 155-165)."""
+import os
+
 import numpy as np
+import pandas as pd
 from matplotlib import cm
 from scipy.ndimage import gaussian_filter1d
 
@@ -16,9 +19,69 @@ def _pd(sess, seg):
 
 def pupil_segments(sess):
     try:
-        return [s for s in sess.order if s.startswith('G') or s == 'P1']
+        return pmod.segments_with_video(sess) or [s for s in sess.order if s.startswith('G') or s == 'P1']
     except Exception:
         return ['G1', 'G2', 'P1']
+
+
+def detection_check(fig, sess, segment='G1', n=8):
+    """Detected pupil on frames through the eye video + x / y / diameter traces."""
+    from ..core import pupil_detect as PDT
+    cfg = sess.cfg
+    if pmod._is_visrig(sess):
+        d = pmod.get_pupil(sess, segment)
+        if d is None:
+            raise ValueError('No VisRig pupil data for {}'.format(segment))
+        imgs = []
+    else:
+        _, avi, _, h5 = pmod.seg_files(cfg, segment)
+        cp = PDT.cache_path(cfg, segment)
+    if not pmod._is_visrig(sess) and pmod.pupil_source(cfg, h5) == 'dlc':
+        d = pmod.get_pupil(sess, segment)               # DeepLabCut: traces only (no detector frames)
+        if d is None:
+            raise ValueError('{}: DeepLabCut pupil not aligned yet: press Detect + align'.format(segment))
+        imgs = []
+    elif not pmod._is_visrig(sess):
+        if not os.path.exists(cp):
+            raise ValueError('No pupil detection for {} yet: press Detect + align'.format(segment))
+        df = pd.read_csv(cp)
+        roi = [int(v) for v in open(cp + '.roi').read().split(',')] if os.path.exists(cp + '.roi') else \
+            [0, int(df['cx'].max() + 50), 0, int(df['cy'].max() + 50)]
+        imgs = PDT.qc_frames(avi, roi, df, int(n))
+        d = pmod.get_pupil(sess, segment)
+    n_img = len(imgs)
+    ncol = min(4, max(1, n_img))
+    nrow = int(np.ceil(n_img / ncol)) if n_img else 0
+    gs = fig.add_gridspec(nrow + 3, ncol, hspace=0.5, wspace=0.05)
+    for k, (fi, crop, c) in enumerate(imgs):
+        ax = fig.add_subplot(gs[k // ncol, k % ncol])
+        ax.imshow(crop, cmap='gray', vmin=0, vmax=255)
+        if c:
+            from matplotlib.patches import Circle
+            ax.add_patch(Circle((c[0], c[1]), max(1.5, c[2] / 2), fill=False, color='#ff3b30', lw=1.2))
+        ax.set_title('frame {}{}'.format(fi, '' if c else ' (not found)'), fontsize=8)
+        ax.axis('off')
+    if d is not None:
+        t = d['pupil_imec_t'] - d['pupil_imec_t'][0]
+        lab = 'time (s)'
+    else:
+        t = np.arange(len(df)) / 30.0
+        lab = 'time (s, at 30 fps; not aligned yet)'
+        d = PDT.to_traces(df, 30.0)
+    for j, (k, name) in enumerate((('pupil_x_sm', 'x (px)'), ('pupil_y_sm', 'y (px)'), ('diam_sm', 'diameter (px)'))):
+        ax = fig.add_subplot(gs[nrow + j, :])
+        y = d.get(k)
+        if y is not None:
+            ax.plot(t[:len(y)], y[:len(t)], lw=0.6, color='#2b5fae')
+        ax.set_ylabel(name, fontsize=8)
+        if j < 2:
+            ax.set_xticklabels([])
+    ax.set_xlabel(lab)
+    txt = '{}: source {} | lost {:.1f}% of frames (interpolated)'.format(
+        segment, d.get('source', ''), 100 * d.get('nan_frac', 0))
+    if d.get('timing'):
+        txt += ' | timing ' + d['timing']
+    return {'text': txt, 'filename': 'pupil_detection_{}.png'.format(segment), 'height': 2.0 * nrow + 4.5}
 
 
 def sf_choices(sess, seg='G2'):

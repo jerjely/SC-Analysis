@@ -103,7 +103,10 @@ def conditions(sess):
 
 def _p1_onsets(sess, cond):
     """P1 onsets, photodiode-corrected when that step was run. Returns (onsets, pd_corrected)."""
-    use_pd = bool(sess.step_done('pd') and sess.cfg.pd_segment == 'P1' and sess.pd_onsets is not None)
+    if sess.pd_applied_to('P1'):
+        on, _ = sess.onsets('P1', cond)
+        return np.asarray(on, float), True
+    use_pd = bool(sess.cfg.pd_segment == 'P1' and sess.pd_onsets is not None)
     on, _ = sess.onsets('P1', cond, pd_corrected=use_pd)
     return np.asarray(on, float), use_pd
 
@@ -127,19 +130,31 @@ def _eye_trace(sess, seg):
     return np.asarray(d['pupil_imec_t'], float), np.asarray(x, float), np.asarray(y, float)
 
 
+def _eye_source(sess, seg):
+    """'DeepLabCut', 'pupil detection', 'VisRig' ... - positions from different sources are in different
+    pixel frames and must not be subtracted from each other."""
+    from . import pupil
+    try:
+        d = pupil.get_pupil(sess, seg) or {}
+    except Exception:
+        d = {}
+    return str(d.get('source', ''))
+
+
 def eye_reference(sess):
     """Eye position the RFs were mapped at: median over the RFM segments that have pupil data.
     Returns ((x, y), description) or (None, reason)."""
     cache = sess.cache.get('antic_eye_ref')
     if cache is not None:
         return cache
-    xs, ys, used = [], [], []
+    xs, ys, used, src = [], [], [], []
     for seg in [s for s in sess.order if s.startswith('RFM')]:
         e = _eye_trace(sess, seg)
-        if e is not None:
-            xs.append(e[1]); ys.append(e[2]); used.append(seg)
+        if e is not None and (not src or _eye_source(sess, seg) == src[0]):
+            xs.append(e[1]); ys.append(e[2]); used.append(seg); src.append(_eye_source(sess, seg))
     out = ((float(np.nanmedian(np.concatenate(xs))), float(np.nanmedian(np.concatenate(ys)))),
            'eye during ' + '+'.join(used)) if used else (None, 'no pupil data during RF mapping')
+    sess.cache['antic_eye_src'] = src[0] if src else ''
     sess.cache['antic_eye_ref'] = out
     return out
 
@@ -152,7 +167,12 @@ def eye_offsets(sess, seg, times, win=0.1):
         return None, 'no pupil data in {}'.format(seg)
     t, x, y = e
     ref, how = eye_reference(sess)
-    if ref is None:
+    ref_src, seg_src = sess.cache.get('antic_eye_src', ''), _eye_source(sess, seg)
+    if ref is not None and ref_src != seg_src:
+        ref, how = (float(np.nanmedian(x)), float(np.nanmedian(y))), (
+            'median eye in {} (RF-mapping pupil from {}, {} from {}: not comparable)'.format(
+                seg, ref_src or '?', seg, seg_src or '?'))
+    elif ref is None:
         ref, how = (float(np.nanmedian(x)), float(np.nanmedian(y))), 'median eye in {} (no RFM pupil)'.format(seg)
     out = np.full((len(times), 2), np.nan)
     for i, tt in enumerate(times):

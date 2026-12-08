@@ -1,4 +1,6 @@
 """All analysis tabs (built from the plot functions + parameter specs)."""
+import os
+
 import numpy as np
 from PySide6 import QtCore, QtWidgets
 
@@ -187,13 +189,13 @@ class ClusteringTab(QtWidgets.QWidget):
             b.clicked.connect(fn)
             ll.addWidget(b)
         ball = QtWidgets.QPushButton('Run 1-6')
-        ball.setStyleSheet('font-weight:bold; padding:6px')
+        ball.setObjectName('primary')
         ball.clicked.connect(self._all)
         ll.addWidget(ball)
         ll.addWidget(self.status)
         note = QtWidgets.QLabel('Speed tuning comes from the sweep picks (Pickers tab). '
                                 'Thresholds / flips / permutations live in Session settings > Analysis.')
-        note.setWordWrap(True); note.setStyleSheet('color:#666')
+        note.setWordWrap(True); note.setObjectName('hint')
         ll.addWidget(note)
         ll.addStretch(1)
         lay.addWidget(left)
@@ -333,7 +335,7 @@ class CCFTab(QtWidgets.QWidget):
         b2 = QtWidgets.QPushButton('Load saved')
         b2.clicked.connect(self._load)
         self.lab = QtWidgets.QLabel('Segment, z threshold and min FR are in Session settings > CCF & pupil.')
-        self.lab.setStyleSheet('color:#666')
+        self.lab.setObjectName('hint')
         h.addWidget(b); h.addWidget(b2); h.addWidget(self.lab, 1)
         lay.addLayout(h)
         self.tabs = SubTabs(sg)
@@ -382,19 +384,33 @@ class PupilTab(QtWidgets.QWidget):
         h.addWidget(self.seg)
         self.force = QtWidgets.QCheckBox('Re-read screen video')
         h.addWidget(self.force)
-        b = QtWidgets.QPushButton('Align pupil to imec')
-        b.setToolTip('Grating segments: drift-onset grid fit (cell 152). P1: white blink + loom matching (cells 155-158).')
+        roi_b = QtWidgets.QPushButton('Set eye region…')
+        roi_b.setToolTip('Drag a box around the eye on a frame of the eye video (saved for all segments)')
+        roi_b.clicked.connect(self._roi)
+        h.addWidget(roi_b)
+        b = QtWidgets.QPushButton('Detect + align')
+        b.setToolTip('Pupil from DeepLabCut (.h5) or the built-in detector; frame times from the screen video '
+                     '(gratings: drift onsets, P1: blinks + looms, B1: steps + colour flashes; others: spread '
+                     'over the segment)')
         b.clicked.connect(self._align)
         h.addWidget(b)
-        b2 = QtWidgets.QPushButton('Load saved alignment')
+        ball = QtWidgets.QPushButton('All segments')
+        ball.setToolTip('Detect + align every segment with an eye video')
+        ball.clicked.connect(self._align_all)
+        h.addWidget(ball)
+        b2 = QtWidgets.QPushButton('Load saved')
         b2.clicked.connect(self._load)
         h.addWidget(b2)
-        self.lab = QtWidgets.QLabel('Needs <seg>.avi, <seg>_screen.avi and a DLC .h5 in the PsychoPy segment folder.')
-        self.lab.setStyleSheet('color:#666')
+        self.lab = QtWidgets.QLabel('Needs <seg>.avi (eye) and <seg>_screen.avi in the PsychoPy segment folder; '
+                                    'VisRig: the run\'s _pupil.csv.')
+        self.lab.setObjectName('hint')
+        self.lab.setWordWrap(True)
         h.addWidget(self.lab, 1)
         lay.addLayout(h)
         t = self.tabs = SubTabs(sg)
         segp = lambda d='G2': P('segment', 'Segment', 'choice', d, choices=pupil_plots.pupil_segments)
+        t.add('Pupil detection', pupil_plots.detection_check, [segp('G1'), P('n', 'Frames shown', 'int', 8, minv=2)],
+              'Detected pupil (red circle) on frames through the video, and x / y / diameter over time.')
         t.add('Alignment check', pupil_plots.alignment_check, [segp()], '')
         t.add('Per-size mean', pupil_plots.per_sf_mean, [segp(), P('pre_s', 'Pre (s)', 'float', 2.0),
                                                         P('post_s', 'Post (s)', 'float', 12.0)], 'Cell PUP3.')
@@ -427,13 +443,14 @@ class PupilTab(QtWidgets.QWidget):
 
     def refresh(self):
         sess = self.sg()
+        cur = self.seg.currentText()
         self.seg.clear()
         try:
-            for s in sess.order:
-                if s.startswith('G') or s == 'P1':
-                    self.seg.addItem(s)
+            self.seg.addItems(pmod.segments_with_video(sess))
         except Exception:
             pass
+        if cur:
+            self.seg.setCurrentText(cur)
         self.tabs.refresh()
 
     def _align(self):
@@ -441,9 +458,53 @@ class PupilTab(QtWidgets.QWidget):
         seg = self.seg.currentText()
         if not seg:
             return
-        fn = pmod.align_p1_segment if seg == 'P1' else pmod.align_grating_segment
-        self.runner.run('Pupil alignment {}'.format(seg), fn, sess, seg, force=self.force.isChecked(), cancel=True,
-                        on_done=lambda _: (self.tabs.refresh(), self.lab.setText('{} aligned'.format(seg))))
+        self.runner.run('Pupil {}'.format(seg), pmod.align_any, sess, seg, force=self.force.isChecked(), cancel=True,
+                        on_done=lambda _: (self.tabs.refresh(), self.lab.setText('{} detected + aligned'.format(seg))))
+
+    def _align_all(self):
+        sess = self.sg()
+        segs = [self.seg.itemText(i) for i in range(self.seg.count())]
+        force = self.force.isChecked()
+
+        def job(s, log=print, progress=None, cancel=None):
+            done, failed = [], []
+            for k, seg in enumerate(segs):
+                if progress:
+                    progress(k, len(segs))
+                try:
+                    pmod.align_any(s, seg, force, log=log, cancel=cancel)
+                    done.append(seg)
+                except Exception as e:
+                    log('  {}: {}'.format(seg, e)); failed.append(seg)
+            return done, failed
+        self.runner.run('Pupil, all segments', job, sess, cancel=True,
+                        on_done=lambda r: (self.tabs.refresh(), self.lab.setText(
+                            'Pupil done: {}{}'.format(', '.join(r[0]), ' | failed: ' + ', '.join(r[1]) if r[1] else ''))))
+
+    def _roi(self):
+        sess = self.sg()
+        seg = self.seg.currentText()
+        if not seg:
+            return
+        try:
+            _, avi, _, _ = pmod.seg_files(sess.cfg, seg)
+        except Exception:
+            avi = None
+        if not avi:
+            show_error(self, 'Eye region', 'No eye video for {} (VisRig tracks the pupil live).'.format(seg))
+            return
+        from .pupil_roi import EyeRoiDialog
+        dlg = EyeRoiDialog(avi, sess.cfg.get('eye_roi') or None, self)
+        if dlg.exec() and dlg.roi:
+            sess.cfg['eye_roi'] = [int(v) for v in dlg.roi]
+            sess.cfg.save()
+            from ..core import pupil_detect
+            for s_ in pmod.segments_with_video(sess):          # cached detections used the old region
+                for f in (pupil_detect.cache_path(sess.cfg, s_), pupil_detect.cache_path(sess.cfg, s_) + '.roi'):
+                    if os.path.exists(f):
+                        os.remove(f)
+            sess.results.pop('pupil', None)
+            self.lab.setText('Eye region set to x {}-{} y {}-{}: run Detect + align'.format(*sess.cfg['eye_roi']))
 
     def _load(self):
         sess = self.sg()

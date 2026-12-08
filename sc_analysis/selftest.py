@@ -223,12 +223,47 @@ def _check_window(R, MainWindow, spath, tag, pump, quiet, baden, ccf, pupil, bat
             f(s, log=quiet, **args)
         except Exception:
             R.fail(f.__name__, traceback.format_exc())
-    for seg, align in (('G2', pupil.align_grating_segment), ('P1', pupil.align_p1_segment)):
+    # pupil: every segment with an eye video (DeepLabCut or the built-in detector), then reload
+    segs_v = pupil.segments_with_video(s)
+    if not segs_v:
+        R.fail('pupil: no segments with eye video / pupil log')
+    for seg in segs_v:
         try:
-            align(s, seg, force=True)
-            pupil.load_pupil(s, seg)
+            d = pupil.align_any(s, seg, force=True, log=quiet)
+            if d is None or not len(d['pupil_imec_t']):
+                R.fail('pupil ' + seg, 'no frames')
+                continue
+            lost = float(d.get('nan_frac', 0))
+            R('  ok   pupil {:6s} {:16s} {} frames, lost {:.0f} %'.format(seg, d.get('source', ''),
+                                                                         len(d['pupil_imec_t']), lost * 100))
+            if lost > 0.2:
+                R.fail('pupil {} lost {:.0f} % of frames'.format(seg, lost * 100))
+            s.results.get('pupil', {}).pop(seg, None)
+            if pupil.load_pupil(s, seg) is None:
+                R.fail('pupil reload ' + seg)
         except Exception:
             R.fail('pupil ' + seg, traceback.format_exc())
+    try:
+        from .core import anticipation as _an
+        s.cache.pop('antic_eye_ref', None)
+        ref, how = _an.eye_reference(s)
+        R('  ok   eye reference for anticipation: {}'.format(how if ref is not None else how))
+        if ref is None:
+            R.fail('eye reference', how)
+    except Exception:
+        R.fail('eye reference', traceback.format_exc())
+    # eye-region dialog (old layout only: VisRig tracks the pupil live)
+    try:
+        _, avi, _, _ = pupil.seg_files(s.cfg, segs_v[0]) if not pupil._is_visrig(s) else (0, None, 0, 0)
+        if avi:
+            from .gui.pupil_roi import EyeRoiDialog
+            dlg = EyeRoiDialog(avi, None, w)
+            dlg.show(); pump(0.1)
+            dlg._auto(); dlg.slider.setValue(dlg.n // 2); pump(0.1)
+            dlg._ok()
+            R('  ok   eye region dialog: automatic region x {}-{} y {}-{}'.format(*dlg.roi))
+    except Exception:
+        R.fail('eye region dialog', traceback.format_exc())
 
     # peak pickers (blink/loom + sweep)
     for pk in (w.bl_picker, w.sw_picker):

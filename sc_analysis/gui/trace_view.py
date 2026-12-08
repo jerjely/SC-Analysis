@@ -118,7 +118,7 @@ class RecordingTab(QtWidgets.QWidget):
         b2 = QtWidgets.QPushButton('page ▶'); b2.clicked.connect(lambda: self._page(1))
         nav.addWidget(b1); nav.addWidget(b2)
         self.info = QtWidgets.QLabel('')
-        self.info.setStyleSheet('color:#555')
+        self.info.setObjectName('hint')
         nav.addWidget(self.info, 1)
         lay.addLayout(nav)
 

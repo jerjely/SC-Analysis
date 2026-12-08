@@ -22,7 +22,7 @@ STEPS = [
     ('ttl', '0B  TTL / photodiode edges', ['stim_onsets_concat_s.npy']),
     ('b1', 'B1  Label Baden events', ['B1_photodiode_events_labeled.csv']),
     ('stimuli', '0C  Parse stimuli (PsychoPy / VisRig)', ['all_condition_onsets.npy', 'rfm_data.npy']),
-    ('pd', 'PD  Photodiode-correct P1', ['{pd}_pd_corrected_onsets_s.npy']),
+    ('pd', 'PD  Photodiode-correct all onsets', ['pd_corrections.json']),
     ('sta', '7   STAs', ['all_sta_hires_{rfm0}.npy']),
     ('rffit', '8   RF fits', ['rf_results_hires_{rfm0}.npy']),
     ('rfmode', '1B  RF mode -> clean RFs', ['rf_results_clean.npy']),
@@ -144,8 +144,63 @@ class Session(object):
             on = np.load(self.p('all_condition_onsets.npy'), allow_pickle=True).item()
             off = np.load(self.p('all_condition_offsets.npy'), allow_pickle=True).item()
             rd = np.load(self.p('rfm_data.npy'), allow_pickle=True).item()
+            self.pd_applied = {}
+            if self.cfg.get('pd_everywhere', True) and os.path.exists(self.p('pd_corrections.json')):
+                on, off, rd = self._apply_pd(on, off, rd)
             self._cond = (on, off, rd)
         return self._cond
+
+    def _pd_shift(self, seg):
+        """(edges, delays) for a segment's photodiode correction, or None (no file / < 50 % found)."""
+        p = self.p('{}_pd_corrected_onsets_s.npy'.format(seg))
+        if not os.path.exists(p):
+            return None
+        from . import sync as _sync
+        edges = _sync.pd_edges_for(self.cfg, seg, self.seg_onsets)
+        pdt = np.load(p)
+        if len(pdt) != len(edges) or not len(edges):
+            return None
+        dl = pdt - edges
+        ok = np.isfinite(dl)
+        if ok.mean() < 0.5:
+            return None
+        return edges, np.where(ok, dl, np.median(dl[ok]))
+
+    def _apply_pd(self, on, off, rd, tol=0.05):
+        """Shift every condition onset / offset and RFM frame by its TTL edge's photodiode delay."""
+        on = {k: dict(v) for k, v in on.items()}
+        off = {k: dict(v) for k, v in off.items()}
+        rd = {k: dict(v) for k, v in rd.items()}
+        for seg in set(on) | set(rd):
+            sh = self._pd_shift(seg)
+            if sh is None:
+                continue
+            edges, dl = sh
+            med = float(np.median(dl))
+
+            def corr(x):
+                x = np.asarray(x, float)
+                if not len(x):
+                    return x
+                j = np.clip(np.searchsorted(edges, x), 1, len(edges) - 1) if len(edges) > 1 else np.zeros(len(x), int)
+                if len(edges) > 1:
+                    j = np.where(np.abs(edges[j - 1] - x) < np.abs(edges[j] - x), j - 1, j)
+                near = np.abs(edges[j] - x) < tol
+                return x + np.where(near, dl[j], med)
+            for cond in list(on.get(seg, {})):
+                o = np.asarray(on[seg][cond], float)
+                d = corr(o) - o
+                on[seg][cond] = o + d
+                if cond in off.get(seg, {}):
+                    off[seg][cond] = np.asarray(off[seg][cond], float) + d
+            if seg in rd and 'frame_times' in rd[seg]:
+                rd[seg]['frame_times'] = corr(rd[seg]['frame_times'])
+            self.pd_applied[seg] = {'median_ms': med * 1000, 'n_edges': int(len(edges))}
+        return on, off, rd
+
+    def pd_applied_to(self, seg):
+        self._load_cond()
+        return seg in getattr(self, 'pd_applied', {})
 
     @property
     def cond_onsets(self):
@@ -168,7 +223,8 @@ class Session(object):
     def onsets(self, seg, cond, pd_corrected=False):
         on = np.asarray(self.cond_onsets[seg][cond], dtype=float)
         off = np.asarray(self.cond_offsets[seg][cond], dtype=float)
-        if pd_corrected and seg == self.cfg.pd_segment and self.pd_onsets is not None:
+        if pd_corrected and seg == self.cfg.pd_segment and self.pd_onsets is not None \
+                and not self.pd_applied_to(seg):          # already corrected at load (pd_everywhere)
             on = self.pd_correct(on, seg)
         return on, off
 

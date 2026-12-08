@@ -345,25 +345,35 @@ def _pd_correct_times(sess, seg, t, log=print, quiet=False):
 
 
 def run_pd_correction(sess, log=print):
-    """<pd_segment>_pd_corrected_onsets_s.npy, one value per raw onset of that segment (as the old step)."""
-    seg = sess.cfg.pd_segment
-    raw = np.asarray(sess.seg_onsets.get(seg, []), float)
-    if not len(raw):
-        raise ValueError('No onsets for segment {}'.format(seg))
-    segrec = [s for s in segments(sess.cfg)[0] if s['seg'] == seg][0]
-    p = B.photodiode(sess, segrec, raw)
-    if p is None:
-        raise ValueError('No photodiode channel in aux.bin (set "Photodiode aux channel" in Session settings)')
-    pd_t = B.pd_step_onsets(p, raw, float(sess.cfg.get('battery_pd_window_s', 0.15)))
-    d = (pd_t - raw) * 1000
-    v = d[np.isfinite(d)]
-    log('{} PD detection ({}): {}/{} detected'.format(seg, p.name, len(v), len(d)))
-    if len(v):
-        log('  delay mean={:.1f} median={:.1f} std={:.1f} min={:.1f} max={:.1f} ms | NaNs={}'.format(
-            v.mean(), np.median(v), v.std(), v.min(), v.max(), np.isnan(d).sum()))
-    np.save(sess.p('{}_pd_corrected_onsets_s.npy'.format(seg)), pd_t)
-    log('Saved {}_pd_corrected_onsets_s.npy'.format(seg))
-    return pd_t
+    """Photodiode step (aux.bin) for every TTL edge of every VisRig run: <SEG>_pd_corrected_onsets_s.npy
+    per segment (NaN where not found) and pd_corrections.json. Baden is photodiode-timed by step B1."""
+    from . import sync
+    summary = {}
+    segs, _ = segments(sess.cfg)
+    for sr in segs:
+        seg = sr['seg']
+        if seg.startswith('S') or B.is_battery_segment(seg):
+            continue
+        edges = sync.pd_edges_for(sess.cfg, seg, sess.seg_onsets)
+        if not len(edges):
+            continue
+        p = B.photodiode(sess, sr, edges)
+        if p is None:
+            log('{:8s} no photodiode channel found in aux.bin'.format(seg)); continue
+        pd_t = B.pd_step_onsets(p, edges, float(sess.cfg.get('battery_pd_window_s', 0.15)))
+        d = (pd_t - edges) * 1000
+        ok = np.isfinite(d)
+        np.save(sess.p('{}_pd_corrected_onsets_s.npy'.format(seg)), pd_t)
+        summary[seg] = {'n': int(len(d)), 'found': int(ok.sum()),
+                        'median_ms': float(np.median(d[ok])) if ok.any() else None,
+                        'sd_ms': float(np.std(d[ok])) if ok.any() else None, 'channel': p.name}
+        log('{:8s} photodiode ({}) {:5d}/{:5d} edges | delay median {} ms sd {} ms'.format(
+            seg, p.name, ok.sum(), len(d), '{:.1f}'.format(np.median(d[ok])) if ok.any() else '-',
+            '{:.1f}'.format(np.std(d[ok])) if ok.any() else '-'))
+    with open(sess.p('pd_corrections.json'), 'w') as f:
+        json.dump(summary, f, indent=1)
+    log('Saved pd_corrections.json ({} segments)'.format(len(summary)))
+    return summary
 
 
 # ---------------------------------------------------------------------------

@@ -299,3 +299,62 @@ def run_pd_correction(cfg, seg_onsets, boundaries, obx_files, log=print):
     np.save(os.path.join(cfg.save_dir, '{}_pd_corrected_onsets_s.npy'.format(seg)), pd_imec)
     log('Saved {}_pd_corrected_onsets_s.npy'.format(seg))
     return pd_imec
+
+
+def _pd_signal_obx(cfg, path, b):
+    from .battery import PDSignal
+    fs = npx_io.get_obx_sample_rate(path, cfg.obx_fallback_fs, lambda *a: None)
+    raw = npx_io.obx_memmap(path, cfg.obx_n_chans)
+    sig = raw[:, cfg.pd_analog_ch]
+    scale = (b['end_s'] - b['start_s']) / (len(sig) / fs)
+    return sig, fs, scale, PDSignal(sig, fs, b['start_s'], scale, 'OBX ch{}'.format(cfg.pd_analog_ch))
+
+
+def pd_edges_for(cfg, seg, seg_onsets):
+    """The TTL edges a segment's stimuli are timed by: RFM = every edge (one per frame), else rising."""
+    if seg.startswith('RFM'):
+        p = os.path.join(cfg.save_dir, '{}_all_edges_concat_s.npy'.format(seg))
+        if os.path.exists(p):
+            return np.load(p)
+    return np.asarray(seg_onsets.get(seg, []), float)
+
+
+def run_pd_all(cfg, seg_onsets, boundaries, obx_files, log=print):
+    """Photodiode time for every TTL edge of every segment (OneBox recordings): the refresh-ripple
+    peak method of the P1 notebook, else the patch step (half-way crossing). Writes
+    <SEG>_pd_corrected_onsets_s.npy per segment (NaN where not found) and pd_corrections.json."""
+    from .battery import pd_step_onsets
+    import json
+    summary = {}
+    segs = sorted([k for k in boundaries if k != 'fs'], key=lambda k: boundaries[k]['start_s'])
+    for seg in segs:
+        if seg.startswith('S') or seg == cfg.b1_segment:
+            log('{:8s} {}'.format(seg, 'photodiode-timed by step B1' if seg == cfg.b1_segment else 'no stimuli'))
+            continue
+        path = obx_files.get(seg)
+        edges = pd_edges_for(cfg, seg, seg_onsets)
+        if not path or not len(edges):
+            log('{:8s} no OBX file / TTL edges - skipped'.format(seg)); continue
+        b = boundaries[seg]
+        sig, fs, scale, pdsig = _pd_signal_obx(cfg, path, b)
+        sigv = np.asarray(sig, np.float32) * (5.0 / 32768)
+        t_obx = (edges - b['start_s']) / scale
+        pk = np.array([detect_pd_onset_peaks(sigv, t, fs, cfg.pd_search_window_s, cfg.pd_baseline_window_s,
+                                             cfg.pd_amp_threshold_mult, cfg.pd_distance_ms) for t in t_obx])
+        pd_t = np.where(np.isfinite(pk), edges + (pk - t_obx) * scale, np.nan)
+        miss = ~np.isfinite(pd_t)
+        if miss.any():
+            st = pd_step_onsets(pdsig, edges[miss], float(cfg.get('battery_pd_window_s', 0.15)))
+            pd_t[miss] = st
+        d = (pd_t - edges) * 1000
+        ok = np.isfinite(d)
+        np.save(os.path.join(cfg.save_dir, '{}_pd_corrected_onsets_s.npy'.format(seg)), pd_t)
+        summary[seg] = {'n': int(len(d)), 'found': int(ok.sum()), 'median_ms': float(np.median(d[ok])) if ok.any() else None,
+                        'sd_ms': float(np.std(d[ok])) if ok.any() else None, 'peak_method': int(np.isfinite(pk).sum())}
+        log('{:8s} photodiode {:5d}/{:5d} edges | delay median {} ms sd {} ms'.format(
+            seg, ok.sum(), len(d), '{:.1f}'.format(np.median(d[ok])) if ok.any() else '-',
+            '{:.1f}'.format(np.std(d[ok])) if ok.any() else '-'))
+    with open(os.path.join(cfg.save_dir, 'pd_corrections.json'), 'w') as f:
+        json.dump(summary, f, indent=1)
+    log('Saved pd_corrections.json ({} segments)'.format(len(summary)))
+    return summary

@@ -71,7 +71,7 @@ class SettingsDialog(QtWidgets.QDialog):
         lay.addWidget(tabs, 1)
         note = QtWidgets.QLabel('Settings are saved as sc_session.json in the analysis folder. '
                                 'Defaults match SC_analysis_v24.ipynb.')
-        note.setStyleSheet('color:#666')
+        note.setObjectName('hint')
         lay.addWidget(note)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         bb.accepted.connect(self._ok); bb.rejected.connect(self.reject)

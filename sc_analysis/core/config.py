@@ -130,7 +130,8 @@ DEFAULTS = {
     'battery_ch_radius_um': 50.0,    # channel-based assignment: unit within this distance of a target channel
     'battery_source':       '',      # LiveRF source (probe) name; blank = matched / first
 
-    # ---- photodiode correction (P1) ----
+    # ---- photodiode correction ----
+    'pd_everywhere':        True,    # use the photodiode delay of every TTL edge for all onsets (PD step)
     'pd_segment':          'P1',
     'pd_analog_ch':        0,
     'pd_ttl_ch':           4,
@@ -164,6 +165,7 @@ DEFAULTS = {
     'color_min_peak_resp':    1.0,
     'n_sparse_components': 8,
     'max_clusters':        30,
+    'min_cluster_size':    10,     # BIC search stops at n_units // this (notebook: ~10+ units/cluster)
     'gmm_n_init_bic':      10,
     'gmm_n_init_final':    20,
 
@@ -198,6 +200,11 @@ DEFAULTS = {
     'pupil_crop':       [1280, 2880, 0, 900],    # x1, x2, y1, y2 in the screen video
     'pupil_like_thresh': 0.5,
     'pupil_cam_offset_s': -0.272,
+    'pupil_source':     'auto',      # auto (DeepLabCut .h5 if present, else detection) | dlc | detect
+    'eye_roi':          [],          # [x0, x1, y0, y1] eye region in the eye video (blank = automatic)
+    'pupil_max_px':     45,          # largest pupil diameter expected (px)
+    'pupil_min_px':     3,
+    'pupil_min_contrast': 6.0,
     'cam_deg_per_px':   0.4454,
     'pupil_bodyparts':  ['Dorsal', 'Ventral', 'Nasal', 'Temporal',
                          'DorsoNasal', 'VentroNasal', 'DorsoTemporal', 'VentroTemporal'],
@@ -400,6 +407,7 @@ FIELD_GROUPS = [
         ('n_permutations', 'Permutations', 'int'),
         ('n_sparse_components', 'SparsePCA components', 'int'),
         ('max_clusters', 'Max clusters', 'int'),
+        ('min_cluster_size', 'Min units per cluster (caps k)', 'int'),
         ('sigma_per_speed', 'Sweep smoothing per speed', 'json'),
         ('blink_loom_conditions', 'Blink/loom picker conditions', 'json'),
     ]),
@@ -408,6 +416,7 @@ FIELD_GROUPS = [
         ('prepared_dir', 'Neuropixels Viewer prepared folder (blank = auto)', 'path_dir'),
         ('oe_ttl_line', 'TTL line (auto, <line> or <name>:<line>)', 'str'),
         ('aux_pd_channel', 'Photodiode channel in aux.bin (auto, name or index)', 'str'),
+        ('pd_everywhere', 'Photodiode-correct all onsets (PD step)', 'bool'),
     ]),
     ('Anticipation', [
         ('antic_rf_sigma', 'RF edge (sigma of the Gaussian fit)', 'float'),
@@ -447,6 +456,9 @@ FIELD_GROUPS = [
         ('pupil_segments', 'Pupil segments', 'list'),
         ('pupil_crop', 'Screen-video crop x1,x2,y1,y2', 'list'),
         ('pupil_cam_offset_s', 'Camera offset (s)', 'float'),
+        ('pupil_source', 'Pupil source (auto / dlc / detect)', 'str'),
+        ('eye_roi', 'Eye region x0,x1,y0,y1 (blank = automatic)', 'list'),
+        ('pupil_max_px', 'Largest pupil (px)', 'int'),
         ('cam_deg_per_px', 'Eye camera deg/px', 'float'),
     ]),
 ]

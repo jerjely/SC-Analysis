@@ -253,9 +253,14 @@ def _perms(n, n_perm, seed=0):
     return _PERM_CACHE[key]
 
 
-def permutation_pvalues(trial_resp_by_dir, dirs, obs_dsi, obs_osi, n_perm):
-    """Identical to the notebook's permutation_pvalue (seed 0, same shuffles)
-    but vectorised; returns (p_dsi, p_osi)."""
+def permutation_pvalues(trial_resp_by_dir, dirs, obs_dsi, obs_osi, n_perm, baseline=0.0):
+    """Notebook permutation_pvalue (seed 0, same shuffles), vectorised; returns (p_dsi, p_osi).
+
+    baseline: the scalar subtracted from the observed direction means. It must be subtracted
+    from the shuffled means too, otherwise the null is computed on raw rates (larger total,
+    smaller DSI) while the observed DSI is computed on baseline-subtracted rates - the
+    notebook's pooled-baseline cell 61 did this, which flags most weak non-DS cells as DS
+    (false-positive rate 50-95 % in simulation instead of 5 %)."""
     allt = np.concatenate([trial_resp_by_dir[d] for d in dirs])
     nper = [len(trial_resp_by_dir[d]) for d in dirs]
     P = _perms(len(allt), n_perm)
@@ -264,7 +269,7 @@ def permutation_pvalues(trial_resp_by_dir, dirs, obs_dsi, obs_osi, n_perm):
     i0 = 0
     for n in nper:
         means.append(sh[:, i0:i0 + n].mean(axis=1)); i0 += n
-    means = np.column_stack(means)
+    means = np.column_stack(means) - float(baseline)
     dsi, osi = _vector_sel_batch(means, dirs)
     return float(np.mean(dsi >= obs_dsi)), float(np.mean(osi >= obs_osi))
 
@@ -296,7 +301,7 @@ def run_dsos(sess, log=print, progress=None, pooled=True):
             mr = np.array([tr[d].mean() for d in T.dirs])
             pb = np.nan
         dsi, pdir, osi, pori = vector_selectivity(mr, T.dirs)
-        p_d, p_o = permutation_pvalues(tr, T.dirs, dsi, osi, n_perm)
+        p_d, p_o = permutation_pvalues(tr, T.dirs, dsi, osi, n_perm, baseline=pb if pooled else 0.0)
         tot = int(sum(_spike_count(st, T.bar_by_dir[d], T.bar_dur).sum() for d in T.dirs))
         res[int(cid)] = {'dsi': dsi, 'pref_dir': pdir, 'p_dsi': p_d, 'osi': osi, 'pref_ori': pori,
                          'p_osi': p_o, 'mean_resp': mr, 'pooled_baseline': pb, 'total_spikes': tot}
@@ -407,8 +412,12 @@ def run_clustering(sess, log=print, progress=None):
     spca = SparsePCA(n_components=ncomp, random_state=0)
     Xf = spca.fit_transform(X[isq])
     log('Fit set reduced shape: {}'.format(Xf.shape))
-    kmax = min(int(cfg.max_clusters), Xf.shape[0] - 1)
-    ks = list(range(2, max(3, kmax + 1)))
+    # A diagonal GMM can always lower its BIC by giving single units their own (zero-variance)
+    # cluster, so with few units BIC runs to k = n - 1. Cap k so clusters average at least
+    # min_cluster_size units - the notebook's MAX_CLUSTERS = 30 assumes ~10 units/cluster.
+    mcs = max(1, int(getattr(cfg, 'min_cluster_size', 10) or 1))
+    kmax = min(int(cfg.max_clusters), Xf.shape[0] - 1, max(2, Xf.shape[0] // mcs))
+    ks = list(range(2, kmax + 1))
     bics = []
     for i, k in enumerate(ks):
         g = GaussianMixture(n_components=k, covariance_type='diag', n_init=int(cfg.gmm_n_init_bic),
@@ -418,7 +427,10 @@ def run_clustering(sess, log=print, progress=None):
         if progress:
             progress(i + 1, len(ks) + 1)
     best_k = ks[int(np.argmin(bics))]
-    log('BIC-selected k: {}'.format(best_k))
+    log('BIC-selected k: {} (searched 2-{})'.format(best_k, ks[-1]))
+    if len(ks) > 1 and best_k == ks[-1]:
+        log('  note: BIC is lowest at the largest k searched - more units or a smaller '
+            '"Min units per cluster" would allow more clusters')
     gm = GaussianMixture(n_components=best_k, covariance_type='diag',
                          n_init=int(cfg.gmm_n_init_final), random_state=0)
     lf = gm.fit_predict(Xf)

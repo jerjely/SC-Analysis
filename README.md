@@ -18,6 +18,7 @@ the new VisRig + Open Ephys recordings (including LiveRF's recorded battery).
 ![The LiveRF battery: one unit's rasters and PSTHs for its target's preferred and opposite stimuli.](docs/screenshots/04-liverf-battery.jpg)
 ![Anticipation: spikes aligned to the moment the moving bar reaches the RF edge; this unit responds before the bar arrives.](docs/screenshots/05-anticipation.jpg)
 ![Functional clusters from SparsePCA + GMM, pooled across several recordings.](docs/screenshots/06-pooled-classification.jpg)
+![Pupil detection on an eye video: the detected pupil on frames through the video and its position over time.](docs/screenshots/07-pupil-detection.jpg)
 
 *Screenshots use the synthetic demo recordings built into the app's self-test.*
 
@@ -52,7 +53,7 @@ The app reads the *output* of these tools. Install them separately where you nee
 | PsychoPy (older recordings) | stimulus presentation; the app reads the CSV logs |
 | VisRig + LiveRF | stimulus presentation from now on; the app reads their run logs and battery files |
 | Neuropixels Viewer | joins the Open Ephys runs and prepares them for Kilosort (the "prepared folder") |
-| DeepLabCut | pupil tracking; the app reads the `…DLC.h5` files |
+| DeepLabCut (optional) | pupil tracking; the app reads `…DLC.h5` files where they exist, otherwise it finds the pupil itself |
 
 ## Two kinds of recordings
 
@@ -64,7 +65,7 @@ The app picks the reader per session; nothing needs switching.
 | Joined for sorting by | CatGT | Neuropixels Viewer *Prepare for sorting* (`recording.json`, `continuous.bin`, `aux.bin`) |
 | Stimulus logs | PsychoPy CSVs | VisRig `<run>_run.json`, `_events.csv`, `_ttl.csv`, `_pupil.csv` |
 | Timing | OneBox TTL + photodiode (OBX) | each run's VisRig TTL edges matched to the Open Ephys TTL edges (clock fit), photodiode from `aux.bin` |
-| Pupil | DeepLabCut `.h5` + screen video | VisRig live pupil tracking (`_pupil.csv`) |
+| Pupil | eye video (`<prefix>_<SEG>.avi`): built-in pupil detection or DeepLabCut `.h5`; timed by the screen video (`_screen.avi`) | VisRig live pupil tracking (`_pupil.csv`) |
 
 ### VisRig recordings
 
@@ -122,14 +123,19 @@ moving bars (4 directions), the P1 sweeps (every speed and the large sweep) and 
   and a stimulus inside the RF's tail already drives the cell, so 1σ would report false
   anticipation). Bars: position along the motion axis (bar half-width added); discs: the 2-D
   contact of the disc with the RF circle. The centre crossing is shown too.
-* **Exact timing**: onsets are photodiode-corrected (P1 after step PD; Baden and the battery
-  always), plus the screen scan-out between the photodiode patch row (−42°) and the RF row
+* **Exact timing**: every onset is photodiode-corrected (pipeline step PD, all segments), plus the screen scan-out between the photodiode patch row (−42°) and the RF row
   (top-to-bottom, at the screen refresh rate).
 * **Eye movements**: each trial's RF is shifted by the eye position at that moment relative to the
-  eye position during RF mapping (VisRig pupil tracking in every run; older recordings: DeepLabCut
-  where available, else the segment's median). Pupil px × *Eye camera deg/px*, signs in settings.
+  eye position during RF mapping (VisRig: live pupil tracking in every run; older recordings: the
+  eye videos, see *Pupil detection* below; without RF-mapping pupil data, the segment's median).
+  Pupil px × *Eye camera deg/px*, signs (*eye x / y sign*) in settings. Positions from different
+  sources (DeepLabCut vs the detector) are never mixed: then the segment's own median is used.
 * **Onset**: spikes aligned to RF entry, each trial masked before its own stimulus onset; onset =
   first time the smoothed rate stays above the grey pre-stimulus baseline + 3 SD for 30 ms.
+* Trials whose stimulus starts less than 50 ms before RF entry are skipped. The LiveRF battery's
+  moves currently start about one spot radius outside the target (travel = 1.6 × target), which
+  for most units is already inside the 2σ RF edge, so they rarely contribute; a longer `travel`
+  in LiveRF (≥ 3 × target diameter) would make them usable for anticipation.
 * **Anticipatory** = onset before entry (+ an optional latency allowance) and the rate in the 200 ms
   before entry significantly above baseline (paired across trials).
 
@@ -137,6 +143,26 @@ Views: **Unit** (entry-aligned rasters and PSTHs per direction / speed), **Popul
 relative to entry per unit and condition) and **Table** (sortable, CSV, *Export for clustering* →
 `clustering_export/anticipation_units.csv`, also written by *Export for pooling* and joined into the
 pooled table). All thresholds are in **Session settings > Anticipation**.
+
+## Pupil detection (older recordings)
+
+Each PsychoPy segment folder holds the eye camera video `<prefix>_<SEG>.avi` and the screen video
+`<prefix>_<SEG>_screen.avi`. If a DeepLabCut `…DLC.h5` is next to them it is used (setting *Pupil
+source*: auto / dlc / detect); otherwise the app finds the pupil itself:
+
+1. **Eye region**: found automatically (the round dark blob that stays in the same place across
+   the video), or drawn once with **Set eye region…** (saved for all segments; recommended when
+   fur, whiskers or the head-plate are dark too).
+2. Per frame, inside the eye: glints are filled in, the pupil is the darkest round blob relative to
+   the surrounding iris, kept near the previous frame's pupil; frames where it touches the edge of
+   the eye or is not round enough are marked lost and interpolated. Results are cached
+   (`pupil_detect_<SEG>.csv`).
+3. Frame times come from the screen video's luminance events matched to the photodiode-timed
+   stimulus onsets, so the pupil trace is on the same clock as the spikes.
+
+The RF-mapping segments give the reference eye position for the anticipation eye correction.
+Check *Eye camera deg/px*, the camera offset and the *eye x / y sign* settings once against your
+camera (e.g. look at the eye moving with a known OKN drift direction).
 
 ## Quick start (older SpikeGLX recordings)
 
@@ -153,7 +179,7 @@ pooled table). All thresholds are in **Session settings > Anticipation**.
    | 0B | TTL / photodiode edges (B1 photodiode override is in settings) |
    | B1 labelling | Label Baden events (trailing extra edge trimmed) |
    | 0C | Parse PsychoPy |
-   | PD | Photodiode-correct P1 |
+   | PD | Photodiode-correct all onsets (every segment: P1, gratings, RFM frames, battery) |
    | 7 / 8 / 1B | STAs, RF fits, RF mode → `rf_results_clean.npy` |
 3. Use the tabs.
 
@@ -190,8 +216,11 @@ pooled table). All thresholds are in **Session settings > Anticipation**.
 * **CCF** – compute spontaneous-segment CCFs (C1), pairs on RF maps (C2/C3), examples (C4),
   z vs distance (C5), far pairs, and any pair you choose.
 * **Pupil** – VisRig recordings: the live pupil tracking of each run on the recording clock. Older
-  recordings: align a segment's eye video to imec time (grating segments: drift-onset grid;
-  P1: white blink + loom matching), per-size mean position, trial browser, raster + pupil,
+  recordings: **Detect + align** finds the pupil in a segment's eye video and puts its frames on
+  the recording clock (gratings: drift onsets; P1: blinks + looms; B1: steps + colour flashes;
+  RFM / others: frames spread evenly over the segment); **All segments** does every segment with a
+  video; **Set eye region…** to draw the box around the eye if the automatic one is wrong.
+  **Pupil detection** shows the detected pupil on frames through the video. Per-size mean position, trial browser, raster + pupil,
   neural and OKN oscillation frequency vs grating, reset rate, slow-phase velocity / gain,
   gaze-corrected sweep PSTHs, loom pupil responses.
 
@@ -211,7 +240,9 @@ Every figure has **Save figure** (PNG + EPS into SAVE_DIR) and the matplotlib to
    that has no `clustering_export` yet (its pipeline must be finished). Recordings exported by
    the old notebook cell still pool; *Re-export selected* adds the colour and speed fields.
 4. **Run pooled classification**: SparsePCA + GMM fitted on the pooled QI-pass units (BIC
-   picks k, or set a fixed k); RF-only units are assigned with the same model. Clusters are
+   picks k, or set a fixed k; BIC searches up to units ÷ *Min units per cluster*, default 10,
+   because with few units a diagonal GMM otherwise "wins" by giving single units their own
+   cluster); RF-only units are assigned with the same model. Clusters are
    numbered by size.
 5. Results go to `<list name>_pooled/` (`pooled_units.csv`, `pooled_meta.json`, …) and each
    recording gets `clustering_export/pooled_cluster_labels.csv`.
@@ -222,8 +253,15 @@ The same recording listed twice (same date / line / region) is only used once.
 
 * All files are read and written with the notebook's names and formats, so the GUI and
   the notebook can be used on the same folder.
-* STA, DS/OS / colour permutation tests and CCFs are vectorised; results are identical to
-  the notebook loops (same seeds, same shuffles), just faster.
+* STA, DS/OS / colour permutation tests and CCFs are vectorised (same seeds and shuffles as the
+  notebook loops). Two deliberate differences from the notebook, both found by the validation
+  below: (1) the pooled-baseline DS/OS test subtracts the baseline from the shuffled means too
+  (the notebook compared baseline-subtracted DSI with a null built from raw rates, which in
+  simulation called 50–95 % of weakly responding non-selective cells direction selective);
+  (2) the single-session clustering caps k at units ÷ *Min units per cluster* (see above).
+* `python tests/validate_pipeline.py` scores the pipeline against the ground truth of the
+  synthetic recordings (B1 timing, RF centres, ON/OFF polarity, DS and preferred direction,
+  colour opponency, clustering, anticipation, battery assignment, DS test calibration).
 * Hard-coded values from the notebook (screen geometry, B1 protocol, OBX channels, PD
   parameters, QI threshold, sign flips, picker conditions, pupil crop / camera offset…)
   are all in **Session settings**.
@@ -258,7 +296,7 @@ VisRig + Open Ephys, both with a LiveRF battery and some anticipating units), ru
 pipeline on each,
 opens the main window off-screen, draws every analysis panel, drives both pickers, loads
 the trace viewer, aligns the battery, runs the anticipation analysis and the pooled classification
-across both. Exit code 0
+across both, and detects the pupil in the demo eye videos. Exit code 0
 means everything worked (takes about 4 minutes). Add `--keep DIR` to keep the demo recordings, e.g. to try the app
 without real data.
 

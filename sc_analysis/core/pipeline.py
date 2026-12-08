@@ -37,8 +37,8 @@ def run_step(sess, key, overwrite=False, log=print, progress=None, cancel=None):
     elif key == 'pd':
         if cfg.pd_segment not in sess.obx_files:
             raise ValueError('No OBX file for {}'.format(cfg.pd_segment))
-        sync.run_pd_correction(cfg, sess.seg_onsets, sess.boundaries, sess.obx_files, log)
-        sess.invalidate('pd')
+        sync.run_pd_all(cfg, sess.seg_onsets, sess.boundaries, sess.obx_files, log)
+        sess.invalidate('pd', 'cond')
     elif key == 'sta':
         if not cfg.frames_path or not os.path.exists(cfg.frames_path):
             raise ValueError('Sparse-noise frames file not found: {!r}'.format(cfg.frames_path))
@@ -72,6 +72,6 @@ def _run_visrig(sess, key, log):
         sess.invalidate('cond')
     elif key == 'pd':
         visrig.run_pd_correction(sess, log)
-        sess.invalidate('pd')
+        sess.invalidate('pd', 'cond')
     sess.cache = {}
     return key
